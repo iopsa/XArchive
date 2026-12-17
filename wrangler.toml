@@ -1,0 +1,20 @@
+name = "xarcwork"
+main = "src/index.js"
+compatibility_date = "2025-06-01"
+workers_dev = true
+
+# Public viewer domain. Uncomment after the zone is ready, or attach the
+# route in the Cloudflare dashboard (Workers > xarcwork > Settings > Domains
+# & Routes). Requires a proxied DNS record for viewer.example.com in the same zone.
+# routes = [
+#   { pattern = "viewer.example.com/*", zone_name = "viewer.example.com" },
+# ]
+
+[vars]
+# XArchive origin base URL (no trailing slash). The origin must only be
+# reachable with the viewer token; do not point this at the public panel
+# domain if that would expose admin routes — use a dedicated origin host.
+ORIGIN_URL = "https://origin.example.com"
+
+# VIEWER_TOKEN is a secret, never a var:
+#   npx wrangler secret put VIEWER_TOKEN
