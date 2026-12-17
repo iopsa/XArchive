@@ -4,12 +4,28 @@
   // Deep-link: folder stack lives in the URL hash so refresh/share/back work.
   // Deep-link hash is scrambled (base64url) so folder ids/names are not
   // readable in the URL. Cosmetic only: ids still appear in API responses.
-  function stackToHash(){
-    if(stack.length<2)return '';
-    var raw=JSON.stringify(stack.slice(1));
+  function hashFor(st){
+    if(st.length<2)return '';
+    var raw=JSON.stringify(st.slice(1));
     var b64=btoa(unescape(encodeURIComponent(raw)))
       .replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
     return '#'+b64;
+  }
+  function stackToHash(){return hashFor(stack);}
+  function copyText(text,okMsg){
+    var done=function(){showToast(okMsg||'Link copied');};
+    var fallback=function(){
+      var ta=document.createElement('textarea');
+      ta.value=text;ta.style.position='fixed';ta.style.opacity='0';
+      document.body.appendChild(ta);ta.select();
+      var ok=false;
+      try{ok=document.execCommand('copy');}catch(e){}
+      ta.remove();
+      if(ok)done();else showToast('Copy failed');
+    };
+    if(navigator.clipboard&&navigator.clipboard.writeText)
+      navigator.clipboard.writeText(text).then(done).catch(fallback);
+    else fallback();
   }
   function stackFromHash(){
     var h=location.hash.replace(/^#/,'');
@@ -229,10 +245,33 @@
       var s=document.createElement('td');s.className='meta';
       s.textContent=(it.is_folder||it.is_native)?'—':fmtSize(it.size);
       var a=document.createElement('td'), link=null;
+      if(it.is_folder){
+        var fact=document.createElement('div');fact.className='act';
+        var fcp=document.createElement('button');fcp.className='icon-btn';
+        fcp.title='Copy folder link';fcp.setAttribute('aria-label','Copy link to folder '+it.name);
+        fcp.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5"/><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7L12.5 18.5"/></svg>';
+        fcp.onclick=function(){
+          var st;
+          if(searchMode&&it.path_stack&&it.path_stack.length){
+            st=[{id:'',name:'Root'}].concat(it.path_stack);
+            if(st[st.length-1].name!==it.name)st.push({id:it.id,name:it.name});
+          }else if(searchMode){
+            st=[{id:'',name:'Root'},{id:it.id,name:it.name}];
+          }else{
+            st=stack.concat([{id:it.id,name:it.name}]);
+          }
+          copyText(location.origin+location.pathname+hashFor(st),'Folder link copied');
+        };
+        fact.appendChild(fcp);
+        a.appendChild(fact);
+      }
       if(!it.is_folder){
         var act=document.createElement('div');act.className='act';
         var mime=(it.mime_type||'').toLowerCase();
-        var previewable=/^(image|video|audio)\//.test(mime);
+        var previewable=/^(image|video|audio)\//.test(mime)||
+          mime==='application/pdf'||
+          (mime.indexOf('text/')===0&&mime!=='text/html')||
+          mime==='application/json'||mime==='application/xml';
         if(previewable){
           var pv=document.createElement('button');pv.className='icon-btn';
           pv.title='Preview';pv.setAttribute('aria-label','Preview '+it.name);
@@ -244,22 +283,14 @@
         cp.title='Copy download link';cp.setAttribute('aria-label','Copy download link for '+it.name);
         cp.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5"/><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7L12.5 18.5"/></svg>';
         cp.onclick=function(){
-          var url=location.origin+'/api/download/'+encodeURIComponent(it.id);
-          var done=function(){showToast('Link copied');};
-          var fallback=function(){
-            var ta=document.createElement('textarea');
-            ta.value=url;ta.style.position='fixed';ta.style.opacity='0';
-            document.body.appendChild(ta);ta.select();
-            var ok=false;
-            try{ok=document.execCommand('copy');}catch(e){}
-            ta.remove();
-            if(ok)done();else showToast('Copy failed — long-press the Download button');
-          };
-          if(navigator.clipboard&&navigator.clipboard.writeText)
-            navigator.clipboard.writeText(url).then(done).catch(fallback);
-          else fallback();
+          copyText(location.origin+'/api/download/'+encodeURIComponent(it.id));
         };
         act.appendChild(cp);
+        var info=document.createElement('button');info.className='icon-btn';
+        info.title='File details';info.setAttribute('aria-label','Details for '+it.name);
+        info.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>';
+        info.onclick=function(){openDetail(it);};
+        act.appendChild(info);
         link=document.createElement('a');link.className='dl';
         link.textContent='Download';
         link.setAttribute('aria-label','Download '+it.name);
@@ -402,6 +433,38 @@
     previewName.textContent=it.name;previewName.title=it.name;
     previewBody.textContent='';
     var el;
+    if(mime==='application/pdf'){
+      el=document.createElement('iframe');
+      el.title=it.name;
+      el.src=src;previewBody.appendChild(el);
+      preview.classList.add('open');
+      document.getElementById('previewClose').focus();
+      return;
+    }
+    if(mime.indexOf('text/')===0||mime==='application/json'||mime==='application/xml'){
+      // Fetch at most 512 KiB and render as plain text (never HTML).
+      var pre=document.createElement('pre');
+      pre.textContent='Loading…';
+      previewBody.appendChild(pre);
+      preview.classList.add('open');
+      document.getElementById('previewClose').focus();
+      var LIMIT=512*1024;
+      fetch(src,{headers:{range:'bytes=0-'+(LIMIT-1)}})
+        .then(function(r){if(!r.ok&&r.status!==206)throw new Error(r.status);return r.text();})
+        .then(function(text){
+          pre.textContent=text;
+          if((Number(it.size)||0)>LIMIT){
+            var note=document.createElement('div');
+            note.className='trunc-note';
+            note.textContent='Showing the first 512 KiB — download the file for the rest.';
+            previewBody.appendChild(note);
+          }
+        })
+        .catch(function(){
+          pre.textContent='This file could not be previewed. Please download it instead.';
+        });
+      return;
+    }
     if(mime.indexOf('image/')===0){el=document.createElement('img');el.alt=it.name;}
     else if(mime.indexOf('video/')===0){el=document.createElement('video');el.controls=true;el.autoplay=true;}
     else{el=document.createElement('audio');el.controls=true;el.autoplay=true;}
@@ -427,6 +490,7 @@
   document.addEventListener('keydown',function(e){
     var previewOpen=preview.classList.contains('open');
     if(e.key==='Escape'&&previewOpen)closePreview();
+    if(e.key==='Escape'&&detail.classList.contains('open'))closeDetail();
     if(e.key==='Tab'&&previewOpen){
       // Keep focus inside the preview dialog.
       var focusables=preview.querySelectorAll('button,video,audio,[tabindex]');
@@ -441,6 +505,57 @@
       e.preventDefault();q.focus();
     }
   });
+  // File details: size, modified, type, MD5 checksum (verify downloads).
+  var detail=document.getElementById('detail'),
+      detailBody=document.getElementById('detailBody'),
+      detailName=document.getElementById('detailName');
+  function openDetail(it){
+    lastFocus=document.activeElement;
+    detailName.textContent=it.name;detailName.title=it.name;
+    detailBody.textContent='';
+    var dl=document.createElement('dl');dl.className='detail-rows';
+    function row(label,value,mono){
+      var dt=document.createElement('dt');dt.textContent=label;
+      var dd=document.createElement('dd');dd.textContent=value;
+      if(mono)dd.className='mono';
+      dl.append(dt,dd);
+    }
+    row('Type',typeLabel(it)+' · '+(it.mime_type||'unknown'));
+    row('Size',it.is_native?'— (Google file, exports on download)':fmtSize(it.size)+
+      (it.size?' ('+Number(it.size).toLocaleString()+' bytes)':''));
+    row('Modified',it.modified_time?new Date(it.modified_time).toLocaleString():'—');
+    if(searchMode&&it.path)row('Folder',it.path);
+    row('MD5',it.md5||'— (not available)',true);
+    detailBody.appendChild(dl);
+    var actions=document.createElement('div');actions.className='detail-actions';
+    if(it.md5){
+      var cm=document.createElement('button');cm.textContent='Copy MD5';
+      cm.onclick=function(){copyText(it.md5,'MD5 copied');};
+      actions.appendChild(cm);
+    }
+    var cl=document.createElement('button');cl.textContent='Copy download link';
+    cl.onclick=function(){
+      copyText(location.origin+'/api/download/'+encodeURIComponent(it.id));
+    };
+    actions.appendChild(cl);
+    var dn=document.createElement('button');dn.textContent='Download';
+    dn.onclick=function(){
+      location.href='/api/download/'+encodeURIComponent(it.id);
+    };
+    actions.appendChild(dn);
+    detailBody.appendChild(actions);
+    detail.classList.add('open');
+    document.getElementById('detailClose').focus();
+  }
+  function closeDetail(){
+    detail.classList.remove('open');detailBody.textContent='';
+    if(lastFocus&&lastFocus.focus)lastFocus.focus();
+  }
+  document.getElementById('detailClose').onclick=closeDetail;
+  detail.addEventListener('click',function(e){if(e.target===detail)closeDetail();});
+  document.getElementById('copyFolder').onclick=function(){
+    copyText(location.origin+location.pathname+stackToHash(),'Folder link copied');
+  };
   // Theme slider: default follows the system, choice is remembered.
   var themeToggle=document.getElementById('themeToggle');
   function isDark(){

@@ -167,7 +167,7 @@ test("list root: token exchange + Drive query, items normalized, token cached", 
     assert.match(data.items[0].id, /^t\.[A-Za-z0-9_-]+$/); // opaque token
     assert.deepEqual({ ...data.items[0], id: "sub1" }, {
       id: "sub1", name: "Docs", mime_type: FOLDER, is_folder: true,
-      is_native: false, size: 0, modified_time: "2026-01-01T00:00:00Z",
+      is_native: false, size: 0, modified_time: "2026-01-01T00:00:00Z", md5: null,
     });
     // Tokens are deterministic: same folder, same token every listing.
     const again = await (await worker.fetch(req("/api/list"), env)).json();
@@ -734,4 +734,38 @@ test("401 from Drive invalidates the cached access token and retries once", asyn
     globalThis.fetch = orig;
     __test.resetCaches();
   }
+});
+
+test("listing carries MD5; text and PDF preview inline, HTML never does", async () => {
+  const files = {
+    txt1: {
+      id: "txt1", name: "notes.txt", mimeType: "text/plain",
+      parents: ["rootfolder"], capabilities: { canDownload: true },
+      md5Checksum: "d41d8cd98f00b204e9800998ecf8427e",
+    },
+    pdf1: {
+      id: "pdf1", name: "doc.pdf", mimeType: "application/pdf",
+      parents: ["rootfolder"], capabilities: { canDownload: true },
+    },
+  };
+  const g = mockGoogle({
+    files,
+    children: {
+      rootfolder: [
+        { id: "txt1", name: "notes.txt", mimeType: "text/plain", size: "5", md5Checksum: "d41d8cd98f00b204e9800998ecf8427e" },
+        { id: "pdf1", name: "doc.pdf", mimeType: "application/pdf", size: "9" },
+      ],
+    },
+    media: { txt1: "hello", pdf1: "%PDF-fake" },
+  });
+  try {
+    const list = await (await worker.fetch(req("/api/files"), env)).json();
+    assert.equal(list.items[0].md5, "d41d8cd98f00b204e9800998ecf8427e");
+    assert.equal(list.items[1].md5, null);
+    const txt = await worker.fetch(req("/api/download/txt1?inline=1"), env);
+    assert.match(txt.headers.get("content-disposition"), /^inline;/);
+    assert.match(txt.headers.get("content-security-policy"), /sandbox/);
+    const pdf = await worker.fetch(req("/api/download/pdf1?inline=1"), env);
+    assert.match(pdf.headers.get("content-disposition"), /^inline;/);
+  } finally { g.restore(); }
 });

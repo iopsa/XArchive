@@ -34,7 +34,12 @@
   <p class="lede">Browse folders, inspect file details, and download what you need.</p>
   <div class="bar">
     <nav class="crumbs" id="crumbs" aria-label="Breadcrumb"></nav>
-    <input id="q" type="search" placeholder="Filter… (Enter = search all)" aria-label="Filter this folder">
+    <div class="bar-right">
+      <button class="icon-btn" id="copyFolder" title="Copy link to this folder" aria-label="Copy link to this folder">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5"/><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7L12.5 18.5"/></svg>
+      </button>
+      <input id="q" type="search" placeholder="Filter… (Enter = search all)" aria-label="Filter this folder">
+    </div>
   </div>
   <table>
     <colgroup><col class="c-type"><col><col class="c-mod hideS"><col class="c-size"><col class="c-act"></colgroup>
@@ -50,6 +55,13 @@
     <div class="bar2"><span class="nm" id="previewName"></span>
       <button class="close" id="previewClose" aria-label="Close preview">✕</button></div>
     <div id="previewBody"></div>
+  </div>
+</div>
+<div class="preview" id="detail" role="dialog" aria-modal="true" aria-label="File details">
+  <div class="box detail-box">
+    <div class="bar2"><span class="nm" id="detailName"></span>
+      <button class="close" id="detailClose" aria-label="Close details">✕</button></div>
+    <div id="detailBody"></div>
   </div>
 </div>
 </div>

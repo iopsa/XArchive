@@ -18,7 +18,10 @@ Visitors browse folders and download files without login. No upload, no delete, 
   current folder (`/` focuses the filter), folder summary line
 - Global search across all folders (Enter in the filter box), with each
   result's folder path and a working breadcrumb
-- Preview images, video, and audio in an overlay; copy-link button per file
+- Preview images, video, audio, PDF, and plain text (512 KiB cap) in an
+  overlay; copy-link button per file and per folder
+- File details dialog (info button): type, exact size, modified time,
+  folder path, and MD5 checksum with copy button for verifying downloads
 - Blocked-file check: files Google flags as malware/spam get a
   "⚠ Blocked by Google" badge and cannot be downloaded
   (`GET /api/files/:id/status`, batch `GET /api/status?ids=`,
@@ -34,7 +37,8 @@ Visitors browse folders and download files without login. No upload, no delete, 
 - API: `GET /api/health`, `GET /api/files?folder_id=`, `GET /api/search?q=`,
   `GET /api/files/:id/status`, `GET /api/status?ids=`,
   `GET /api/download/:id` (Range/resume, HEAD; `?inline=1` previews
-  image/video/audio/PDF only, everything else downloads as attachment)
+  image/video/audio/PDF/plain-text only, everything else downloads as
+  attachment)
 
 ## Configuration
 

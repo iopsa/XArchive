@@ -516,6 +516,7 @@ async function normalizeItem(cfg, f) {
   let mime = String(f.mimeType ?? "");
   let size = Number(f.size) || 0;
   let modified = String(f.modifiedTime ?? "");
+  let md5 = f.md5Checksum ? String(f.md5Checksum) : null;
   if (mime === SHORTCUT_MIME && f.shortcutDetails?.targetId) {
     mime = f.shortcutDetails.targetMimeType || mime;
     try {
@@ -524,6 +525,7 @@ async function normalizeItem(cfg, f) {
         mime = target.mimeType || mime;
         size = Number(target.size) || 0;
         modified = String(target.modifiedTime ?? modified);
+        md5 = target.md5Checksum ? String(target.md5Checksum) : null;
       }
     } catch {}
   }
@@ -535,6 +537,7 @@ async function normalizeItem(cfg, f) {
     is_native: mime.startsWith("application/vnd.google-apps.") && mime !== FOLDER_MIME,
     size,
     modified_time: modified,
+    md5,
   };
 }
 
@@ -554,7 +557,7 @@ async function searchFiles(request, cfg) {
     for (let page = 0; page < 3 && items.length < 50; page++) {
       const params = new URLSearchParams({
         q: "name contains '" + escaped + "' and trashed = false",
-        fields: "nextPageToken,files(id,name,mimeType,size,modifiedTime,parents,trashed,driveId,shortcutDetails(targetId,targetMimeType))",
+        fields: "nextPageToken,files(id,name,mimeType,size,modifiedTime,parents,trashed,driveId,md5Checksum,shortcutDetails(targetId,targetMimeType))",
         pageSize: "1000",
         orderBy: "folder,name",
         supportsAllDrives: "true",
@@ -711,7 +714,7 @@ async function listFolderLive(request, cfg) {
     for (let page = 0; page < MAX_PAGES; page++) {
       const params = new URLSearchParams({
         q: "'" + folderId + "' in parents and trashed = false",
-        fields: "nextPageToken,files(id,name,mimeType,size,modifiedTime,shortcutDetails(targetId,targetMimeType))",
+        fields: "nextPageToken,files(id,name,mimeType,size,modifiedTime,md5Checksum,shortcutDetails(targetId,targetMimeType))",
         pageSize: "1000",
         orderBy: "folder,name",
         supportsAllDrives: "true",
@@ -747,7 +750,13 @@ function contentDisposition(name, disposition = "attachment") {
 // inline falls back to attachment so an uploaded HTML/SVG file can never
 // run script on this origin. The sandbox CSP below is the second layer.
 function inlineAllowed(mime) {
-  return /^(image|video|audio)\//.test(mime || "") || mime === "application/pdf";
+  const m = (mime || "").toLowerCase();
+  if (/^(image|video|audio)\//.test(m)) return true;
+  if (m === "application/pdf") return true;
+  // Plain-text family for in-page preview; text/html is never inline.
+  if (m.startsWith("text/") && m !== "text/html") return true;
+  return m === "application/json" || m === "application/xml" ||
+    m === "application/yaml" || m === "application/x-yaml";
 }
 
 async function downloadFile(request, env, cfg, id, inline = false) {
