@@ -105,8 +105,8 @@ in (`.dev.vars` is git-ignored). No build step and no runtime dependencies;
 
 ## Deploy
 
-This repo is configured to **overwrite the existing `xinu-archive`
-Worker**: `wrangler.toml` carries that Worker name, the real
+This repo is configured to **overwrite the existing `xarchive`
+Worker** (renamed from `xinu-archive`): `wrangler.toml` carries that Worker name, the real
 `ROOT_FOLDER_ID`, and the existing `STATUS_CACHE` KV binding, so deploying
 keeps the Google secrets and the `viewer.example.com` custom domain already
 attached to the Worker — only the code changes. Secrets are never in this
