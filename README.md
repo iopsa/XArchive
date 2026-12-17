@@ -134,15 +134,19 @@ npx wrangler deploy
 
 ### Workers Builds (git-connected)
 
-Instead of deploying by hand, connect this repository in the Cloudflare
-dashboard: **Workers & Pages → xarcwork → Settings → Builds → Connect**,
-pick the GitHub repo (`iopsa/XArchive`) and branch `main`, leave the build
-command empty and use `npx wrangler deploy` as the deploy command. Every
-push then deploys automatically. Secrets, vars, and the KV binding are
-still set once as above (dashboard **Settings → Variables and Secrets** /
-**Settings → Bindings** works too). Note: if the KV binding is only added
-in the dashboard, a later `wrangler deploy` from this repo would remove it —
-keep the binding in `wrangler.toml` as the source of truth.
+Connect this repository in the Cloudflare dashboard so every push to
+`main` deploys to the Worker automatically:
+**Workers & Pages → xarchive → Settings → Builds → Connect**, pick the
+GitHub repo (`iopsa/XArchive`) and branch `main`, with:
+
+- Build command: `npm install`
+- Deploy command: `npx wrangler deploy`
+- Root directory: `/`
+
+`wrangler` is pinned as a devDependency, and `wrangler.toml` is the source
+of truth for the Worker name, vars, and bindings — a deploy from this repo
+keeps the Google secrets already stored on the Worker (secrets are never
+in the repo).
 
 ### Custom domain `viewer.example.com`
 

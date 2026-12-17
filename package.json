@@ -1,12 +1,15 @@
 {
-  "name": "xarcwork",
+  "name": "xarchive",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Standalone public read-only Google Drive viewer, as a Cloudflare Worker",
+  "description": "Public read-only Google Drive viewer, as a Cloudflare Worker (viewer.example.com)",
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "test": "node --test test/worker.test.js"
+  },
+  "devDependencies": {
+    "wrangler": "^4.175.0"
   }
 }
