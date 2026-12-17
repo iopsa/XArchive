@@ -98,6 +98,39 @@
     }
     for(var i=0;i<Math.min(CONCURRENCY,jobs.length);i++) next();
   }
+  function typeLabel(it){
+    if(it.is_folder) return 'Folder';
+    var m=(it.mime_type||'').toLowerCase();
+    var ext=(it.name.split('.').pop()||'').toLowerCase();
+    var byMime={
+      'application/pdf':'PDF','application/zip':'ZIP',
+      'application/gzip':'Archive','application/x-tar':'Archive',
+      'application/x-7z-compressed':'Archive','application/x-rar-compressed':'Archive',
+      'application/x-iso9660-image':'ISO','application/octet-stream':'File',
+      'application/x-msdownload':'EXE','application/x-executable':'EXE',
+      'application/vnd.android.package-archive':'APK',
+      'text/plain':'Text','text/markdown':'Text','text/csv':'CSV',
+      'application/json':'JSON',
+      'application/msword':'Word',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document':'Word',
+      'application/vnd.ms-excel':'Excel',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'Excel',
+      'application/vnd.ms-powerpoint':'Slides',
+      'application/vnd.openxmlformats-officedocument.presentationml.presentation':'Slides'
+    };
+    if(byMime[m]) return byMime[m];
+    if(m.indexOf('image/')===0) return 'Image';
+    if(m.indexOf('video/')===0) return 'Video';
+    if(m.indexOf('audio/')===0) return 'Audio';
+    if(m.indexOf('text/')===0) return 'Text';
+    var byExt={iso:'ISO',zip:'ZIP',rar:'Archive','7z':'Archive',tar:'Archive',gz:'Archive',
+      exe:'EXE',msi:'EXE',apk:'APK',pdf:'PDF',txt:'Text',md:'Text',csv:'CSV',json:'JSON',
+      jpg:'Image',jpeg:'Image',png:'Image',gif:'Image',webp:'Image',svg:'Image',
+      mp4:'Video',mkv:'Video',webm:'Video',mov:'Video',mp3:'Audio',flac:'Audio',wav:'Audio',ogg:'Audio',
+      doc:'Word',docx:'Word',xls:'Excel',xlsx:'Excel',ppt:'Slides',pptx:'Slides'};
+    if(byExt[ext]) return byExt[ext];
+    return ext&&ext!==it.name.toLowerCase()?ext.toUpperCase().slice(0,8):'File';
+  }
   function render(){
     var seq=++renderSeq;
     var needle=q.value.trim().toLowerCase();
@@ -107,7 +140,7 @@
     shown.forEach(function(it){
       var tr=document.createElement('tr');
       var t=document.createElement('td');t.className='meta';
-      t.textContent=it.is_folder?'DIR':(it.mime_type.split('/').pop()||'FILE').toUpperCase().slice(0,10);
+      t.textContent=typeLabel(it);
       var n=document.createElement('td');n.className='name';
       if(it.is_folder){var b=document.createElement('button');b.textContent=it.name+'/';
         b.onclick=function(){stack.push({id:it.id,name:it.name});q.value='';load();};
