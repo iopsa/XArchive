@@ -1,8 +1,7 @@
 # XArchive
 
-Public, read-only Google Drive viewer as a single Cloudflare Worker —
-live at [viewer.example.com](https://viewer.example.com). Visitors browse folders and
-download files without login. No upload, no delete, no admin surface.
+Public, read-only Google Drive viewer as a single Cloudflare Worker.
+Visitors browse folders and download files without login. No upload, no delete, no admin surface.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/preview-dark.png">
@@ -52,7 +51,7 @@ npx wrangler deploy
 ```
 
 `wrangler.toml` targets the existing `xarchive` Worker, so deploys keep
-its Google secrets and the `viewer.example.com` custom domain.
+its Google secrets and custom domain.
 
 ### First-time Google setup
 
