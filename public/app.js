@@ -1,5 +1,5 @@
 (function(){
-  var stack=[{id:'',name:'Root'}], items=[], renderSeq=0, truncated=false;
+  var stack=[{id:'',name:'Root'}], items=[], renderSeq=0, loadSeq=0, truncated=false;
   var sortKey=null, sortDir=1, statusCache={}, searchMode=false;
   // Deep-link: folder stack lives in the URL hash so refresh/share/back work.
   // Deep-link hash is scrambled (base64url) so folder ids/names are not
@@ -35,12 +35,13 @@
     return out;
   }
   function navigate(){
+    searchMode=false;
     var h=stackToHash();
     if(location.hash!==h)history.pushState(null,'',h||location.pathname);
     load();
   }
   window.addEventListener('popstate',function(){
-    stack=stackFromHash();q.value='';load();
+    stack=stackFromHash();q.value='';searchMode=false;load();
   });
   var rows=document.getElementById('rows'), state=document.getElementById('state'),
       crumbs=document.getElementById('crumbs'), q=document.getElementById('q');
@@ -82,26 +83,37 @@
     if(job.link){job.link.remove();}
   }
   function checkStatuses(jobs, seq){
-    var MAX_CHECKS=200, CONCURRENCY=8, idx=0;
-    jobs=jobs.slice(0,MAX_CHECKS);
-    function next(){
-      if(seq!==renderSeq||idx>=jobs.length) return;
-      var job=jobs[idx++];
+    // Batch endpoint: 50 files per request instead of one request per file.
+    var pending=[];
+    jobs.forEach(function(job){
       if(statusCache[job.id]!==undefined){
         if(statusCache[job.id])markBlocked(job,statusCache[job.id]);
-        next();return;
-      }
-      fetch('/api/files/'+encodeURIComponent(job.id)+'/status')
+      }else pending.push(job);
+    });
+    var chunks=[];
+    for(var i=0;i<pending.length;i+=50)chunks.push(pending.slice(i,i+50));
+    var idx=0;
+    function next(){
+      if(seq!==renderSeq||idx>=chunks.length)return;
+      var chunk=chunks[idx++];
+      var ids=chunk.map(function(j){return encodeURIComponent(j.id);}).join(',');
+      fetch('/api/status?ids='+ids)
         .then(function(r){return r.ok?r.json():null;})
         .then(function(d){
-          if(!d)return;
-          statusCache[job.id]=d.blocked?(d.reason||'blocked'):false;
-          if(d.blocked&&seq===renderSeq)markBlocked(job,statusCache[job.id]);
+          if(!d||!d.results)return;
+          chunk.forEach(function(job){
+            var s=d.results[job.id];
+            if(!s)return;
+            // Temporary quota state is not a verdict; do not cache it.
+            if(!s.unavailable)
+              statusCache[job.id]=s.blocked?(s.reason||'blocked'):false;
+            if(s.blocked&&seq===renderSeq)markBlocked(job,s.reason||'blocked');
+          });
         })
         .catch(function(){})
         .then(next);
     }
-    for(var i=0;i<Math.min(CONCURRENCY,jobs.length);i++) next();
+    for(var k=0;k<Math.min(4,chunks.length);k++)next();
   }
   function typeLabel(it){
     if(it.is_folder) return 'Dir';
@@ -164,14 +176,14 @@
   }
   function render(){
     var seq=++renderSeq;
-    var needle=searchMode?'':q.value.trim().toLowerCase();
+    var needle=q.value.trim().toLowerCase();
     rows.textContent='';
     var shown=items.filter(function(it){return !needle||it.name.toLowerCase().indexOf(needle)>=0;});
     if(sortKey){
       shown=shown.slice().sort(function(a,b){
         if(a.is_folder!==b.is_folder)return a.is_folder?-1:1;
         var x=a[sortKey],y=b[sortKey];
-        if(sortKey==='name')return sortDir*String(x).localeCompare(String(y));
+        if(sortKey==='name')return sortDir*String(x).localeCompare(String(y),undefined,{numeric:true,sensitivity:'base'});
         return sortDir*((Number(x)||0)-(Number(y)||0) ||
           String(x).localeCompare(String(y)));
       });
@@ -189,7 +201,13 @@
       if(it.is_folder){var b=document.createElement('button');b.className='nm';
         b.textContent=it.name+'/';b.title=it.name;
         b.onclick=function(){
-          if(searchMode){stack=[{id:'',name:'Root'},{id:it.id,name:it.name}];searchMode=false;}
+          if(searchMode&&it.path_stack&&it.path_stack.length){
+            // Rebuild the real breadcrumb from the search result path.
+            stack=[{id:'',name:'Root'}].concat(it.path_stack);
+            var last=stack[stack.length-1];
+            if(last.name!==it.name)stack.push({id:it.id,name:it.name});
+          }
+          else if(searchMode){stack=[{id:'',name:'Root'},{id:it.id,name:it.name}];}
           else stack.push({id:it.id,name:it.name});
           q.value='';navigate();
         };
@@ -198,8 +216,18 @@
         sp.textContent=it.name;sp.title=it.name;
         sp.onclick=function(){sp.classList.toggle('full');};
         n.appendChild(sp);}
+      if(searchMode&&it.path){
+        var sub=document.createElement('div');sub.className='path-sub';
+        sub.textContent=it.is_folder
+          ? (it.path.split('/').slice(0,-1).join('/')||'Root')
+          : (it.path||'Root');
+        sub.title=sub.textContent;
+        n.appendChild(sub);
+      }
       var m=document.createElement('td');m.className='meta hideS';m.textContent=fmtDate(it.modified_time);
-      var s=document.createElement('td');s.className='meta';s.textContent=it.is_folder?'—':fmtSize(it.size);
+      if(it.modified_time)m.title=new Date(it.modified_time).toLocaleString();
+      var s=document.createElement('td');s.className='meta';
+      s.textContent=(it.is_folder||it.is_native)?'—':fmtSize(it.size);
       var a=document.createElement('td'), link=null;
       if(!it.is_folder){
         var act=document.createElement('div');act.className='act';
@@ -218,8 +246,18 @@
         cp.onclick=function(){
           var url=location.origin+'/api/download/'+encodeURIComponent(it.id);
           var done=function(){showToast('Link copied');};
+          var fallback=function(){
+            var ta=document.createElement('textarea');
+            ta.value=url;ta.style.position='fixed';ta.style.opacity='0';
+            document.body.appendChild(ta);ta.select();
+            var ok=false;
+            try{ok=document.execCommand('copy');}catch(e){}
+            ta.remove();
+            if(ok)done();else showToast('Copy failed — long-press the Download button');
+          };
           if(navigator.clipboard&&navigator.clipboard.writeText)
-            navigator.clipboard.writeText(url).then(done).catch(function(){});
+            navigator.clipboard.writeText(url).then(done).catch(fallback);
+          else fallback();
         };
         act.appendChild(cp);
         link=document.createElement('a');link.className='dl';
@@ -243,17 +281,21 @@
     if(files)parts.push(files+(files===1?' file':' files'));
     if(total)parts.push(fmtSize(total)+' total');
     document.getElementById('summary').textContent=
-      parts.length?parts.join(' · ')+(needle?' (filtered)':'')+(truncated?' (partial listing)':''):'';
+      parts.length?parts.join(' · ')+((needle&&!searchMode)?' (filtered)':'')+(truncated?' (partial listing)':''):'';
     checkStatuses(jobs,seq);
   }
   function load(){
+    var seq=++loadSeq;
     renderCrumbs();state.textContent='Reading archive index…';rows.textContent='';document.getElementById('summary').textContent='';
     var cur=stack[stack.length-1];
     fetch('/api/files'+(cur.id?'?folder_id='+encodeURIComponent(cur.id):''))
       .then(function(r){if(!r.ok)throw new Error(r.status);return r.json();})
-      .then(function(d){items=d.items||[];truncated=!!d.truncated;render();
+      .then(function(d){
+        if(seq!==loadSeq)return; // a newer navigation superseded this one
+        items=d.items||[];truncated=!!d.truncated;render();
         if(d.truncated)state.textContent='Listing truncated — showing the first '+items.length+' items.';})
       .catch(function(){
+        if(seq!==loadSeq)return;
         if(stack.length>1){
           // Stale/invalid deep-link: fall back to Root instead of a dead end.
           stack=[{id:'',name:'Root'}];
@@ -276,17 +318,19 @@
   var filterTimer=null;
   q.addEventListener('input',function(){
     clearTimeout(filterTimer);
-    filterTimer=setTimeout(function(){searchMode=false;render();},180);
+    filterTimer=setTimeout(function(){render();},180);
   });
   q.addEventListener('keydown',function(e){
     if(e.key!=='Enter')return;
     var needle=q.value.trim();
     if(needle.length<2)return;
     e.preventDefault();
+    var seq=++loadSeq;
     state.textContent='Searching all folders…';
     fetch('/api/search?q='+encodeURIComponent(needle))
       .then(function(r){if(!r.ok)throw new Error(r.status);return r.json();})
       .then(function(d){
+        if(seq!==loadSeq)return;
         searchMode=true;items=d.items||[];truncated=!!d.truncated;
         crumbs.textContent='';
         var b=document.createElement('button');b.textContent='Root';
@@ -296,9 +340,13 @@
         var label=document.createElement('span');
         label.textContent='Search: '+needle;crumbs.appendChild(label);
         render();
-        state.textContent=items.length?'':'No matches in any folder.';
+        state.textContent=items.length
+          ?(truncated?'Showing the first '+items.length+' matches.':'')
+          :'No matches in any folder.';
       })
-      .catch(function(){state.textContent='Search failed. Please try again later.';});
+      .catch(function(){
+        if(seq===loadSeq)state.textContent='Search failed. Please try again later.';
+      });
   });
   document.querySelectorAll('th.sortable').forEach(function(th){
     th.tabIndex=0;th.setAttribute('role','button');
@@ -327,6 +375,27 @@
       showToast('Blocked by Google — cannot preview');
       return;
     }
+    if(statusCache[it.id]===undefined){
+      // Status not known yet: ask first so a blocked file gets the right
+      // message instead of a misleading "cannot preview" error.
+      fetch('/api/files/'+encodeURIComponent(it.id)+'/status')
+        .then(function(r){return r.ok?r.json():null;})
+        .then(function(d){
+          if(d&&d.blocked){
+            statusCache[it.id]=d.reason||'blocked';
+            showToast('Blocked by Google — cannot preview');
+            render();
+          }else{
+            if(d&&!d.unavailable)statusCache[it.id]=false;
+            openPreviewNow(it);
+          }
+        })
+        .catch(function(){openPreviewNow(it);});
+      return;
+    }
+    openPreviewNow(it);
+  }
+  function openPreviewNow(it){
     lastFocus=document.activeElement;
     var mime=(it.mime_type||'').toLowerCase();
     var src='/api/download/'+encodeURIComponent(it.id)+'?inline=1';
@@ -336,13 +405,15 @@
     if(mime.indexOf('image/')===0){el=document.createElement('img');el.alt=it.name;}
     else if(mime.indexOf('video/')===0){el=document.createElement('video');el.controls=true;el.autoplay=true;}
     else{el=document.createElement('audio');el.controls=true;el.autoplay=true;}
-    el.onerror=function(){
+    var previewFailed=false;
+    el.addEventListener('error',function(){
+      if(previewFailed)return;previewFailed=true;
       previewBody.textContent='';
       var msg=document.createElement('div');
       msg.style.color='#ece5d3';msg.style.fontFamily="'Ubuntu',system-ui,sans-serif";
       msg.textContent='This format cannot be previewed in the browser. Please download the file instead.';
       previewBody.appendChild(msg);
-    };
+    },true);
     el.src=src;previewBody.appendChild(el);
     preview.classList.add('open');
     document.getElementById('previewClose').focus();
@@ -354,8 +425,21 @@
   document.getElementById('previewClose').onclick=closePreview;
   preview.addEventListener('click',function(e){if(e.target===preview)closePreview();});
   document.addEventListener('keydown',function(e){
-    if(e.key==='Escape')closePreview();
-    if(e.key==='/'&&document.activeElement!==q){e.preventDefault();q.focus();}
+    var previewOpen=preview.classList.contains('open');
+    if(e.key==='Escape'&&previewOpen)closePreview();
+    if(e.key==='Tab'&&previewOpen){
+      // Keep focus inside the preview dialog.
+      var focusables=preview.querySelectorAll('button,video,audio,[tabindex]');
+      if(focusables.length){
+        var first=focusables[0],last=focusables[focusables.length-1];
+        if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}
+        else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}
+      }
+    }
+    var tag=(document.activeElement||{}).tagName;
+    if(e.key==='/'&&!previewOpen&&tag!=='INPUT'&&tag!=='TEXTAREA'){
+      e.preventDefault();q.focus();
+    }
   });
   // Theme slider: default follows the system, choice is remembered.
   var themeToggle=document.getElementById('themeToggle');

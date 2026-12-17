@@ -36,6 +36,11 @@ function mockGoogle({ files = {}, children = {}, media = {}, failToken = false }
     }
     const m = u.pathname.match(/^\/drive\/v3\/files\/(.+)$/);
     const id = decodeURIComponent(m[1]);
+    if (id.endsWith("/export")) {
+      const body = media[id.slice(0, -"/export".length)];
+      if (body === undefined) return new Response("no export", { status: 404 });
+      return new Response(body, { headers: { "content-type": u.searchParams.get("mimeType") } });
+    }
     if (u.searchParams.get("alt") === "media") {
       const body = media[id];
       if (body === undefined) return new Response("no media", { status: 404 });
@@ -162,8 +167,11 @@ test("list root: token exchange + Drive query, items normalized, token cached", 
     assert.match(data.items[0].id, /^t\.[A-Za-z0-9_-]+$/); // opaque token
     assert.deepEqual({ ...data.items[0], id: "sub1" }, {
       id: "sub1", name: "Docs", mime_type: FOLDER, is_folder: true,
-      size: 0, modified_time: "2026-01-01T00:00:00Z",
+      is_native: false, size: 0, modified_time: "2026-01-01T00:00:00Z",
     });
+    // Tokens are deterministic: same folder, same token every listing.
+    const again = await (await worker.fetch(req("/api/list"), env)).json();
+    assert.equal(again.items[0].id, data.items[0].id);
     assert.equal(data.items[1].size, 5);
     assert.equal(data.truncated, false);
     const listCall = g.calls.find((c) => c.url.pathname === "/drive/v3/files");
@@ -178,7 +186,7 @@ test("list root: token exchange + Drive query, items normalized, token cached", 
   }
 });
 
-test("list subfolder under root works; outside folder rejected 403", async () => {
+test("list subfolder under root works; outside folder rejected 404", async () => {
   const g = mockGoogle({
     files: {
       sub1: { id: "sub1", name: "Docs", mimeType: FOLDER, parents: ["rootfolder"] },
@@ -190,7 +198,7 @@ test("list subfolder under root works; outside folder rejected 403", async () =>
   });
   try {
     assert.equal((await worker.fetch(req("/api/list?folder_id=deep1"), env)).status, 200);
-    assert.equal((await worker.fetch(req("/api/list?folder_id=outside1"), env)).status, 403);
+    assert.equal((await worker.fetch(req("/api/list?folder_id=outside1"), env)).status, 404);
     assert.equal((await worker.fetch(req("/api/list?folder_id=missing1"), env)).status, 404);
     assert.equal((await worker.fetch(req("/api/list?folder_id=bad%20id"), env)).status, 400);
   } finally {
@@ -213,10 +221,11 @@ test("download streams with Range and filename; ancestry enforced", async () => 
     assert.equal(await res.text(), "partial");
     assert.match(res.headers.get("content-disposition"), /filename="a file\.bin"/);
     assert.equal(res.headers.get("content-range"), "bytes 0-6/100");
-    const mediaCall = g.calls.find((c) => c.url.searchParams.get("alt") === "media");
-    assert.equal(mediaCall.init.headers.range, "bytes=0-6");
+    const mediaCall = g.calls.find(
+      (c) => c.url.searchParams.get("alt") === "media" && c.init.headers.range === "bytes=0-6");
+    assert.ok(mediaCall);
 
-    assert.equal((await worker.fetch(req("/api/download?id=outside1"), env)).status, 403);
+    assert.equal((await worker.fetch(req("/api/download?id=outside1"), env)).status, 404);
     assert.equal((await worker.fetch(req("/api/download"), env)).status, 400);
     assert.equal((await worker.fetch(req("/api/download?id=missing1"), env)).status, 404);
   } finally {
@@ -224,20 +233,23 @@ test("download streams with Range and filename; ancestry enforced", async () => 
   }
 });
 
-test("folder, trashed, and native Google files cannot be downloaded", async () => {
+test("folder and trashed cannot be downloaded; native Google files export", async () => {
   const g = mockGoogle({
     files: {
       sub1: { id: "sub1", name: "Docs", mimeType: FOLDER, parents: ["rootfolder"] },
       trash1: { id: "trash1", name: "old.txt", mimeType: "text/plain", parents: ["rootfolder"], trashed: true },
       doc1: { id: "doc1", name: "Doc", mimeType: "application/vnd.google-apps.document", parents: ["rootfolder"] },
     },
+    media: { doc1: "exported" },
   });
   try {
     assert.equal((await worker.fetch(req("/api/download?id=sub1"), env)).status, 400);
     assert.equal((await worker.fetch(req("/api/download?id=trash1"), env)).status, 404);
     const doc = await worker.fetch(req("/api/download?id=doc1"), env);
-    assert.equal(doc.status, 400);
-    assert.match((await doc.json()).error, /export them in Drive/);
+    assert.equal(doc.status, 200);
+    assert.equal(doc.headers.get("content-type"), "application/pdf");
+    assert.match(doc.headers.get("content-disposition"), /filename="Doc\.pdf"/);
+    assert.equal(await doc.text(), "exported");
   } finally {
     g.restore();
   }
@@ -313,7 +325,7 @@ test("status endpoint: clean, malware-blocked, and download-disabled files (no K
     assert.equal(nodl.can_download, false);
 
     // Ancestry, folder, missing, and invalid ids behave like download.
-    assert.equal((await worker.fetch(req("/api/files/outside1/status"), env)).status, 403);
+    assert.equal((await worker.fetch(req("/api/files/outside1/status"), env)).status, 404);
     assert.equal((await worker.fetch(req("/api/files/sub1/status"), env)).status, 400);
     assert.equal((await worker.fetch(req("/api/files/missing1/status"), env)).status, 404);
     assert.equal((await worker.fetch(req("/api/files/bad%20id/status"), env)).status, 400);
@@ -338,7 +350,7 @@ test("status endpoint uses KV cache when bound, survives KV failure", async () =
     const second = await (await worker.fetch(req("/api/files/bad1/status"), kvEnv)).json();
     assert.equal(second.cached, true);
     assert.equal(second.blocked, true);
-    assert.equal(metaCalls(), before + 1); // gate re-checks access, status from KV
+    assert.ok(metaCalls() <= before + 1); // gate re-checks access, status from KV
 
     const health = await (await worker.fetch(req("/api/health"), kvEnv)).json();
     assert.equal(health.status_cache, true);
@@ -427,7 +439,7 @@ test("status cache never bypasses the access gate", async () => {
   const g = mockGoogle({ files: statusFiles });
   try {
     const res = await worker.fetch(req("/api/files/outside1/status"), { ...env, STATUS_CACHE: kv });
-    assert.equal(res.status, 403);
+    assert.equal(res.status, 404);
   } finally { g.restore(); }
 });
 
@@ -442,8 +454,10 @@ test("malformed ids, HEAD download, inline preview, 416 passthrough", async () =
     const head = await worker.fetch(req("/api/download/clean1", { method: "HEAD" }), env);
     assert.equal(head.status, 200);
     assert.equal(await head.text(), "");
+    // Non-previewable types requested inline fall back to attachment.
     const inline = await worker.fetch(req("/api/download/clean1?inline=1"), env);
-    assert.match(inline.headers.get("content-disposition"), /^inline;/);
+    assert.match(inline.headers.get("content-disposition"), /^attachment;/);
+    assert.match(inline.headers.get("content-security-policy"), /sandbox/);
   } finally { g.restore(); }
 
   const g2 = mockGoogle({
@@ -538,6 +552,184 @@ test("global search returns only items under the root", async () => {
     assert.match(data.items[0].id, /^t\.[A-Za-z0-9_-]+$/);
     assert.equal(data.items[0].name, "report-final.pdf");
     assert.equal((await worker.fetch(req("/api/search?q=x"), env)).status, 400);
+  } finally {
+    globalThis.fetch = orig;
+    __test.resetCaches();
+  }
+});
+
+test("invalid folder token is 400, never a silent root listing", async () => {
+  const g = mockGoogle({ children: { rootfolder: [] } });
+  try {
+    assert.equal((await worker.fetch(req("/api/files?folder_id=t.garbage"), env)).status, 400);
+    assert.equal((await worker.fetch(req("/api/files?folder_id=t.AAAA"), env)).status, 400);
+  } finally { g.restore(); }
+});
+
+test("shortcut to a folder lists the target folder", async () => {
+  const files = {
+    sub1: { id: "sub1", name: "Docs", mimeType: FOLDER, parents: ["rootfolder"] },
+    shortdir: {
+      id: "shortdir", name: "Docs link",
+      mimeType: "application/vnd.google-apps.shortcut",
+      parents: ["rootfolder"],
+      shortcutDetails: { targetId: "sub1", targetMimeType: FOLDER },
+    },
+  };
+  const g = mockGoogle({
+    files,
+    children: {
+      rootfolder: [files.shortdir],
+      sub1: [{ id: "file1", name: "a.txt", mimeType: "text/plain", size: "5" }],
+    },
+  });
+  try {
+    const root = await (await worker.fetch(req("/api/files"), env)).json();
+    assert.equal(root.items[0].is_folder, true);
+    const res = await worker.fetch(
+      req("/api/files?folder_id=" + encodeURIComponent(root.items[0].id)), env);
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.items[0].name, "a.txt");
+  } finally { g.restore(); }
+});
+
+test("quota 403 is temporary unavailability, not a block, and is not cached", async () => {
+  const kv = mockKV();
+  const files = {
+    quota1: {
+      id: "quota1", name: "big.iso", mimeType: "application/x-iso9660-image",
+      parents: ["rootfolder"], capabilities: { canDownload: true },
+    },
+  };
+  const g = mockGoogle({
+    files,
+    media: { quota1: { __status: 403, __message: "The download quota for this file has been exceeded." } },
+  });
+  try {
+    const st = await (await worker.fetch(
+      req("/api/files/quota1/status"), { ...env, STATUS_CACHE: kv })).json();
+    assert.equal(st.blocked, false);
+    assert.equal(st.unavailable, true);
+    assert.equal(kv.puts.length, 0);
+    const dl = await worker.fetch(req("/api/download/quota1"), env);
+    assert.equal(dl.status, 503);
+    assert.equal((await dl.json()).unavailable, true);
+  } finally { g.restore(); }
+});
+
+test("batch status endpoint answers many files in one request", async () => {
+  const g = mockGoogle({ files: statusFiles, media: { clean1: "zip" } });
+  try {
+    const res = await worker.fetch(req("/api/status?ids=clean1,bad1,missing1"), env);
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.results.clean1.blocked, false);
+    assert.equal(data.results.bad1.blocked, true);
+    assert.equal(data.results.missing1.unavailable, true);
+    assert.equal((await worker.fetch(req("/api/status"), env)).status, 400);
+  } finally { g.restore(); }
+});
+
+test("unicode filename inline preview does not crash; html never inlines", async () => {
+  const files = {
+    img1: {
+      id: "img1", name: "ファイル🎮.png", mimeType: "image/png",
+      parents: ["rootfolder"], capabilities: { canDownload: true },
+    },
+    page1: {
+      id: "page1", name: "evil.html", mimeType: "text/html",
+      parents: ["rootfolder"], capabilities: { canDownload: true },
+    },
+  };
+  const g = mockGoogle({ files, media: { img1: "png", page1: "<script>1</script>" } });
+  try {
+    const img = await worker.fetch(req("/api/download/img1?inline=1"), env);
+    assert.equal(img.status, 200);
+    assert.match(img.headers.get("content-disposition"), /^inline;/);
+    assert.match(img.headers.get("content-disposition"), /filename\*=UTF-8''/);
+    assert.match(img.headers.get("content-security-policy"), /sandbox/);
+    const head = await worker.fetch(
+      req("/api/download/img1?inline=1", { method: "HEAD" }), env);
+    assert.equal(head.status, 200);
+    const page = await worker.fetch(req("/api/download/page1?inline=1"), env);
+    assert.match(page.headers.get("content-disposition"), /^attachment;/);
+    assert.match(page.headers.get("content-security-policy"), /sandbox/);
+  } finally { g.restore(); }
+});
+
+test("HEAD agrees with probe-only blocked status", async () => {
+  const files = {
+    sneaky1: {
+      id: "sneaky1", name: "kms.7z", mimeType: "application/x-compressed",
+      parents: ["rootfolder"], capabilities: { canDownload: true },
+    },
+  };
+  const g = mockGoogle({
+    files,
+    media: { sneaky1: { __status: 403, __message: "This file has been identified as malware" } },
+  });
+  try {
+    const head = await worker.fetch(
+      req("/api/download/sneaky1", { method: "HEAD" }), env);
+    assert.equal(head.status, 403);
+  } finally { g.restore(); }
+});
+
+test("search results carry folder path and breadcrumb stack", async () => {
+  const files = {
+    sub1: { id: "sub1", name: "Programs", mimeType: FOLDER, parents: ["rootfolder"] },
+    hit1: {
+      id: "hit1", name: "report-final.pdf", mimeType: "application/pdf",
+      parents: ["sub1"], size: "10",
+    },
+  };
+  const orig = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = new URL(String(url));
+    if (u.hostname === "oauth2.googleapis.com") {
+      return Response.json({ access_token: "atok", expires_in: 3600 });
+    }
+    if (u.pathname === "/drive/v3/files") {
+      return Response.json({ files: [files.hit1] });
+    }
+    const id = decodeURIComponent(u.pathname.split("/").pop());
+    return files[id] ? Response.json(files[id]) : new Response("nf", { status: 404 });
+  };
+  __test.resetCaches();
+  try {
+    const data = await (await worker.fetch(req("/api/search?q=report"), env)).json();
+    assert.equal(data.items.length, 1);
+    assert.equal(data.items[0].path, "Programs");
+    assert.equal(data.items[0].path_stack.length, 1);
+    assert.equal(data.items[0].path_stack[0].name, "Programs");
+    assert.match(data.items[0].path_stack[0].id, /^t\./);
+    assert.equal(data.truncated, false);
+  } finally {
+    globalThis.fetch = orig;
+    __test.resetCaches();
+  }
+});
+
+test("401 from Drive invalidates the cached access token and retries once", async () => {
+  const orig = globalThis.fetch;
+  let tokenCalls = 0;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = new URL(String(url));
+    if (u.hostname === "oauth2.googleapis.com") {
+      tokenCalls++;
+      return Response.json({ access_token: "atok" + tokenCalls, expires_in: 3600 });
+    }
+    if (init.headers.authorization === "Bearer atok1") {
+      return new Response("unauthorized", { status: 401 });
+    }
+    return Response.json({ files: [] });
+  };
+  __test.resetCaches();
+  try {
+    const res = await worker.fetch(req("/api/files"), env);
+    assert.equal(res.status, 200);
+    assert.equal(tokenCalls, 2);
   } finally {
     globalThis.fetch = orig;
     __test.resetCaches();

@@ -16,15 +16,25 @@ Visitors browse folders and download files without login. No upload, no delete, 
   button keep your place, folder links can be shared
 - Sort by name / last modified / size (click a column header), filter the
   current folder (`/` focuses the filter), folder summary line
+- Global search across all folders (Enter in the filter box), with each
+  result's folder path and a working breadcrumb
 - Preview images, video, and audio in an overlay; copy-link button per file
 - Blocked-file check: files Google flags as malware/spam get a
   "⚠ Blocked by Google" badge and cannot be downloaded
-  (`GET /api/files/:id/status`, cached in KV `STATUS_CACHE`)
+  (`GET /api/files/:id/status`, batch `GET /api/status?ids=`,
+  cached in KV `STATUS_CACHE`); Google quota/rate-limit 403s are reported
+  as temporary unavailability, not as a block
+- Google-native files download via export (Docs/Slides → PDF,
+  Sheets → XLSX, Drawings → PNG); Drive shortcuts to files and folders work
+- Real Drive ids never leave the Worker: responses carry stable opaque
+  AES-GCM tokens (legacy raw-id links still work, ancestry-checked)
 - Frontend in `public/` via Workers Assets, light/dark theme toggle
-  (remembered), favicon + Open Graph tags
-- Folder listings cached 60 s at the Cloudflare edge
-- API: `GET /api/health`, `GET /api/files?folder_id=`,
-  `GET /api/files/:id/status`, `GET /api/download/:id` (Range/resume, HEAD)
+  (remembered), favicon + Open Graph tags, `noindex` + `robots.txt`
+- Folder listings cached 30 s at the Cloudflare edge
+- API: `GET /api/health`, `GET /api/files?folder_id=`, `GET /api/search?q=`,
+  `GET /api/files/:id/status`, `GET /api/status?ids=`,
+  `GET /api/download/:id` (Range/resume, HEAD; `?inline=1` previews
+  image/video/audio/PDF only, everything else downloads as attachment)
 
 ## Configuration
 

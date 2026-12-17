@@ -34,8 +34,21 @@ const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const ID_RE = /^[A-Za-z0-9_-]{1,256}$/;
 const MAX_PAGES = 10; // 10 x 1000 = 10,000 entries per folder
 const MAX_DEPTH = 32;
-const ANCESTRY_TTL_MS = 5 * 60 * 1000;
+const ANCESTRY_TTL_MS = 60 * 1000;
+const META_TTL_MS = 60 * 1000;
+const LIST_CACHE_TTL_S = 30;
 const STATUS_CACHE_TTL_S = 6 * 60 * 60; // KV expirationTtl for status results
+const SHORTCUT_MIME = "application/vnd.google-apps.shortcut";
+// Google-native types that can be exported to a downloadable format.
+const EXPORT_FORMATS = {
+  "application/vnd.google-apps.document": { mime: "application/pdf", ext: ".pdf" },
+  "application/vnd.google-apps.spreadsheet": {
+    mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ext: ".xlsx",
+  },
+  "application/vnd.google-apps.presentation": { mime: "application/pdf", ext: ".pdf" },
+  "application/vnd.google-apps.drawing": { mime: "image/png", ext: ".png" },
+};
 
 function json(body, status = 200, extra = {}) {
   return new Response(JSON.stringify(body), {
@@ -71,7 +84,14 @@ function b64url(bytes) {
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 async function tokenizeId(cfg, id) {
-  const iv = crypto.getRandomValues(new Uint8Array(12));
+  // Deterministic IV (derived from the secret + id) so the same file always
+  // gets the same token: deep-links and copy-links stay stable, the edge
+  // listing cache can key on the token, and the frontend status cache hits
+  // across navigations. The token stays opaque; only equality is visible.
+  const ivDigest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode("xarchive-id-iv:" + cfg.refreshToken + ":" + id));
+  const iv = new Uint8Array(ivDigest).slice(0, 12);
   const ct = new Uint8Array(await crypto.subtle.encrypt(
     { name: "AES-GCM", iv }, await idKey(cfg), new TextEncoder().encode(id)));
   const out = new Uint8Array(iv.length + ct.length);
@@ -128,6 +148,7 @@ async function accessToken(cfg) {
   const promise = (async () => {
     const res = await fetch(TOKEN_URL, {
       method: "POST",
+      signal: AbortSignal.timeout(10_000),
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
         client_id: cfg.clientId,
@@ -155,26 +176,46 @@ async function accessToken(cfg) {
 }
 
 async function driveFetch(cfg, path, init = {}) {
-  const token = await accessToken(cfg);
-  return fetch(DRIVE_API + path, {
-    ...init,
-    headers: { authorization: "Bearer " + token, ...(init.headers || {}) },
-    redirect: "manual",
-  });
+  const { timeoutMs, ...rest } = init;
+  const attempt = async () => {
+    const token = await accessToken(cfg);
+    return fetch(DRIVE_API + path, {
+      ...rest,
+      ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
+      headers: { authorization: "Bearer " + token, ...(rest.headers || {}) },
+      redirect: "manual",
+    });
+  };
+  let res = await attempt();
+  if (res.status === 401) {
+    // Access token revoked/expired early: drop the cached token and retry
+    // once with a fresh one instead of failing until the cache expires.
+    try { await res.body?.cancel(); } catch {}
+    tokenCache = null;
+    res = await attempt();
+  }
+  return res;
 }
 
+const metaCache = new Map(); // id -> { meta, expiresAt } (positive only)
 async function fileMeta(cfg, id) {
+  const hit = metaCache.get(id);
+  if (hit && Date.now() < hit.expiresAt) return hit.meta;
   const fields =
-    "id,name,mimeType,size,modifiedTime,parents,trashed,driveId," +
+    "id,name,mimeType,size,modifiedTime,parents,trashed,driveId,md5Checksum," +
     "capabilities(canDownload),contentRestrictions(readOnly,reason,type),shortcutDetails(targetId,targetMimeType)";
   const res = await driveFetch(
     cfg,
     "/files/" + encodeURIComponent(id) +
       "?fields=" + encodeURIComponent(fields) + "&supportsAllDrives=true",
+    { timeoutMs: 15_000 },
   );
   if (res.status === 404) return null;
   if (!res.ok) throw new Error("drive metadata failed");
-  return res.json();
+  const meta = await res.json();
+  if (metaCache.size > 5000) metaCache.clear();
+  metaCache.set(id, { meta, expiresAt: Date.now() + META_TTL_MS });
+  return meta;
 }
 
 // --- Ancestry: id must live under the root folder ---
@@ -216,13 +257,43 @@ async function isUnderRoot(cfg, id, meta) {
         }
       }
     }
-    frontier = [];
-    for (const parentId of next) {
-      const parentMeta = await fileMeta(cfg, parentId);
-      if (parentMeta) frontier.push(parentMeta);
-    }
+    const metas = await Promise.all(next.map((pid) => fileMeta(cfg, pid)));
+    frontier = metas.filter(Boolean);
   }
   return false;
+}
+
+// Folder chain from just under the root down to `meta`'s parent folder
+// (or to meta itself when it is a folder and includeSelf). Returns
+// [{id, name}, ...] or null when no path to the root exists. Used to show
+// where a search result lives and to rebuild its breadcrumb.
+async function pathToRoot(cfg, meta, includeSelf = false) {
+  const start = includeSelf && meta.mimeType === FOLDER_MIME
+    ? [{ id: meta.id, name: meta.name || "" }]
+    : [];
+  if (meta.id === cfg.rootId) return start;
+  const seen = new Set([meta.id]);
+  async function walk(parents, suffix, depth) {
+    if (depth > MAX_DEPTH) return null;
+    for (const parentId of parents || []) {
+      if (parentId === cfg.rootId) return suffix;
+      if (seen.has(parentId)) continue;
+      seen.add(parentId);
+      const parent = await fileMeta(cfg, parentId);
+      if (!parent || parent.trashed) continue;
+      if (parent.driveId && parent.driveId === cfg.rootId) {
+        return [{ id: parent.id, name: parent.name || "" }, ...suffix];
+      }
+      const found = await walk(
+        parent.parents,
+        [{ id: parent.id, name: parent.name || "" }, ...suffix],
+        depth + 1,
+      );
+      if (found) return found;
+    }
+    return null;
+  }
+  return walk(meta.parents, start, 0);
 }
 
 // Shared gate for file-scoped routes: meta + trash/folder checks + ancestry.
@@ -237,7 +308,7 @@ async function gateFile(cfg, id, { allowFolder = false } = {}) {
   if (!meta || meta.trashed) return { response: json({ error: "not found" }, 404) };
   // Drive shortcuts point at another file; serve the target (ancestry is
   // checked on the target below, so a shortcut cannot escape the root).
-  if (meta.mimeType === "application/vnd.google-apps.shortcut" && meta.shortcutDetails?.targetId) {
+  if (meta.mimeType === SHORTCUT_MIME && meta.shortcutDetails?.targetId) {
     try {
       const target = await fileMeta(cfg, meta.shortcutDetails.targetId);
       if (!target || target.trashed) return { response: json({ error: "not found" }, 404) };
@@ -256,8 +327,10 @@ async function gateFile(cfg, id, { allowFolder = false } = {}) {
   } catch {
     return { response: json({ error: "drive unavailable" }, 502) };
   }
-  if (!ok) return { response: json({ error: "outside archive root" }, 403) };
-  return { meta };
+  // Same 404 as a missing file: do not confirm that an id exists outside
+  // the archive root.
+  if (!ok) return { response: json({ error: "not found" }, 404) };
+  return { meta, id };
 }
 
 // --- Blocked (malware/spam) status ---
@@ -269,6 +342,29 @@ async function gateFile(cfg, id, { allowFolder = false } = {}) {
 // 1-byte download probe (acknowledgeAbuse=false): a 403 from Google means
 // visitors cannot download the file. Results are KV-cached for 6 hours.
 
+// A 403 from Google is not always an abuse block: download quota and rate
+// limits also return 403. Those must not be labelled "blocked" (and never
+// cached as such) — the file is fine, it is just temporarily unavailable.
+async function classify403(res) {
+  let reason = "", message = "";
+  try {
+    const data = await res.json();
+    reason = String(data?.error?.errors?.[0]?.reason || "");
+    message = String(data?.error?.message || "");
+  } catch {}
+  if (/quota|ratelimit|dailyLimit|userRateLimit/i.test(reason) ||
+      /quota|rate limit|too many/i.test(message)) {
+    return {
+      blocked: false, unavailable: true, can_download: false,
+      reason: "Google download quota/rate limit reached; try again later",
+    };
+  }
+  return {
+    blocked: true, can_download: false,
+    reason: (message || reason || "blocked by Google").slice(0, 200),
+  };
+}
+
 async function probeDownload(cfg, id) {
   let res;
   try {
@@ -276,7 +372,7 @@ async function probeDownload(cfg, id) {
       cfg,
       "/files/" + encodeURIComponent(id) +
         "?alt=media&supportsAllDrives=true&acknowledgeAbuse=false",
-      { headers: { range: "bytes=0-0" } },
+      { headers: { range: "bytes=0-0" }, timeoutMs: 15_000 },
     );
   } catch {
     return null; // unknown; do not mark blocked on network errors
@@ -285,14 +381,12 @@ async function probeDownload(cfg, id) {
     try { await res.body?.cancel(); } catch {}
     return { blocked: false, reason: null, can_download: true };
   }
-  if (res.status === 403) {
-    let reason = "blocked by Google";
-    try {
-      const data = await res.json();
-      const msg = data?.error?.message || data?.error?.errors?.[0]?.reason || "";
-      if (msg) reason = String(msg).slice(0, 200);
-    } catch {}
-    return { blocked: true, reason, can_download: false };
+  if (res.status === 403) return classify403(res);
+  if (res.status === 429) {
+    return {
+      blocked: false, unavailable: true, can_download: false,
+      reason: "Google rate limit reached; try again later",
+    };
   }
   return null;
 }
@@ -319,16 +413,19 @@ function blockedStatus(meta) {
   return { blocked: false, reason: null, can_download: true };
 }
 
-async function fileStatus(env, cfg, id) {
-  if (!ID_RE.test(id)) return json({ error: "invalid id" }, 400);
-
-  // KV cache first; the binding is optional and any KV failure just
-  // degrades to an uncached live check.
+const statusMemCache = new Map(); // meta.id -> { result, expiresAt }
+// Status for one file. Returns { result } or { response } (gate error).
+async function statusFor(env, cfg, id) {
+  if (!ID_RE.test(id)) return { response: json({ error: "invalid id" }, 400) };
   // Access gate first: a cached status must never outlive the file being
   // moved out of the root or trashed.
   const { meta, response } = await gateFile(cfg, id);
-  if (response) return response;
+  if (response) return { response };
 
+  const mem = statusMemCache.get(meta.id);
+  if (mem && Date.now() < mem.expiresAt) {
+    return { result: { ...mem.result, cached: true } };
+  }
   const kv = env.STATUS_CACHE || null;
   // v2: earlier cache entries were metadata-only and missed real blocks.
   const cacheKey = "status2:" + meta.id;
@@ -336,7 +433,11 @@ async function fileStatus(env, cfg, id) {
     try {
       const hit = await kv.get(cacheKey, "json");
       if (hit && typeof hit.blocked === "boolean") {
-        return json({ ...hit, cached: true });
+        if (statusMemCache.size > 5000) statusMemCache.clear();
+        statusMemCache.set(meta.id, {
+          result: hit, expiresAt: Date.now() + 5 * 60 * 1000,
+        });
+        return { result: { ...hit, cached: true } };
       }
     } catch {
       // fall through to live check
@@ -354,7 +455,14 @@ async function fileStatus(env, cfg, id) {
     ...status,
     checked_at: new Date().toISOString(),
   };
-  if (kv) {
+  // Never cache a temporary quota/rate-limit state as if it were a verdict.
+  if (!status.unavailable) {
+    if (statusMemCache.size > 5000) statusMemCache.clear();
+    statusMemCache.set(meta.id, {
+      result, expiresAt: Date.now() + 5 * 60 * 1000,
+    });
+  }
+  if (kv && !status.unavailable) {
     try {
       await kv.put(cacheKey, JSON.stringify(result), {
         expirationTtl: STATUS_CACHE_TTL_S,
@@ -363,49 +471,131 @@ async function fileStatus(env, cfg, id) {
       // cache is best-effort only
     }
   }
-  return json({ ...result, cached: false });
+  return { result: { ...result, cached: false } };
+}
+
+async function fileStatus(env, cfg, id) {
+  const { result, response } = await statusFor(env, cfg, id);
+  return response || json(result);
+}
+
+// Batch status: GET /api/status?ids=t.aaa,t.bbb,... (max 100) so a folder
+// page costs a handful of requests instead of one per file.
+async function batchStatus(request, env, cfg) {
+  const url = new URL(request.url);
+  const raw = (url.searchParams.get("ids") || "").split(",").filter(Boolean);
+  if (!raw.length || raw.length > 100) {
+    return json({ error: "ids must list 1-100 files" }, 400);
+  }
+  const results = {};
+  let idx = 0;
+  async function worker() {
+    while (idx < raw.length) {
+      const token = raw[idx++];
+      const id = await detokenizeId(cfg, token);
+      const { result, response } = id
+        ? await statusFor(env, cfg, id)
+        : { response: json({ error: "invalid id" }, 400) };
+      results[token] = response
+        ? { blocked: false, unavailable: true, reason: "status unavailable" }
+        : {
+            blocked: result.blocked,
+            reason: result.reason,
+            can_download: result.can_download,
+            ...(result.unavailable ? { unavailable: true } : {}),
+          };
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(8, raw.length) }, worker));
+  return json({ results });
+}
+
+// Normalize one Drive entry for listing/search responses. Shortcuts report
+// their target's type/size (fetched only when a shortcut is present).
+async function normalizeItem(cfg, f) {
+  let mime = String(f.mimeType ?? "");
+  let size = Number(f.size) || 0;
+  let modified = String(f.modifiedTime ?? "");
+  if (mime === SHORTCUT_MIME && f.shortcutDetails?.targetId) {
+    mime = f.shortcutDetails.targetMimeType || mime;
+    try {
+      const target = await fileMeta(cfg, f.shortcutDetails.targetId);
+      if (target) {
+        mime = target.mimeType || mime;
+        size = Number(target.size) || 0;
+        modified = String(target.modifiedTime ?? modified);
+      }
+    } catch {}
+  }
+  return {
+    id: await tokenizeId(cfg, String(f.id ?? "")),
+    name: String(f.name ?? ""),
+    mime_type: mime,
+    is_folder: mime === FOLDER_MIME,
+    is_native: mime.startsWith("application/vnd.google-apps.") && mime !== FOLDER_MIME,
+    size,
+    modified_time: modified,
+  };
 }
 
 // Global name search across the whole Drive account, then ancestry-filtered
-// so only items under the root are ever returned.
+// so only items under the root are ever returned. Pages through candidates
+// (matches outside the root must not crowd out matches inside it) and
+// reports each result's folder path.
 async function searchFiles(request, cfg) {
   const url = new URL(request.url);
   const q = (url.searchParams.get("q") || "").trim().slice(0, 100);
   if (q.length < 2) return json({ error: "query too short" }, 400);
   const escaped = q.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
-  const params = new URLSearchParams({
-    q: "name contains '" + escaped + "' and trashed = false",
-    fields: "files(id,name,mimeType,size,modifiedTime,parents,shortcutDetails(targetId,targetMimeType))",
-    pageSize: "100",
-    orderBy: "folder,name",
-    supportsAllDrives: "true",
-    includeItemsFromAllDrives: "true",
-  });
-  let data;
+  const items = [];
+  let pageToken = "";
+  let truncated = false;
   try {
-    const res = await driveFetch(cfg, "/files?" + params);
-    if (!res.ok) return json({ error: "drive unavailable" }, 502);
-    data = await res.json();
+    for (let page = 0; page < 3 && items.length < 50; page++) {
+      const params = new URLSearchParams({
+        q: "name contains '" + escaped + "' and trashed = false",
+        fields: "nextPageToken,files(id,name,mimeType,size,modifiedTime,parents,trashed,driveId,shortcutDetails(targetId,targetMimeType))",
+        pageSize: "1000",
+        orderBy: "folder,name",
+        supportsAllDrives: "true",
+        includeItemsFromAllDrives: "true",
+      });
+      if (pageToken) params.set("pageToken", pageToken);
+      const res = await driveFetch(cfg, "/files?" + params, { timeoutMs: 20_000 });
+      if (!res.ok) return json({ error: "drive unavailable" }, 502);
+      const data = await res.json();
+      const candidates = data.files || [];
+      // Ancestry-check in parallel batches; keep Drive's ordering.
+      for (let i = 0; i < candidates.length && items.length < 50; i += 20) {
+        const batch = candidates.slice(i, i + 20);
+        const checks = await Promise.all(batch.map(async (f) => {
+          try { return await isUnderRoot(cfg, f.id, f); } catch { return false; }
+        }));
+        for (let j = 0; j < batch.length && items.length < 50; j++) {
+          if (!checks[j]) continue;
+          const f = batch[j];
+          const item = await normalizeItem(cfg, f);
+          let path = [];
+          try {
+            path = (await pathToRoot(cfg, f, item.is_folder)) || [];
+          } catch {}
+          item.path = path.map((p) => p.name).join("/");
+          item.path_stack = await Promise.all(path.map(async (p) => ({
+            id: await tokenizeId(cfg, p.id),
+            name: p.name,
+          })));
+          items.push(item);
+        }
+        if (items.length >= 50 && i + 20 < candidates.length) truncated = true;
+      }
+      pageToken = data.nextPageToken || "";
+      if (!pageToken) break;
+      if (items.length >= 50 || page === 2) truncated = true;
+    }
   } catch {
     return json({ error: "drive unavailable" }, 502);
   }
-  const items = [];
-  for (const f of data.files || []) {
-    if (items.length >= 50) break;
-    let ok = false;
-    try { ok = await isUnderRoot(cfg, f.id, f); } catch { ok = false; }
-    if (!ok) continue;
-    const mime = f.shortcutDetails?.targetMimeType || String(f.mimeType ?? "");
-    items.push({
-      id: await tokenizeId(cfg, String(f.id ?? "")),
-      name: String(f.name ?? ""),
-      mime_type: mime,
-      is_folder: mime === FOLDER_MIME,
-      size: Number(f.size) || 0,
-      modified_time: String(f.modifiedTime ?? ""),
-    });
-  }
-  return json({ query: q, items, truncated: (data.files || []).length > items.length });
+  return json({ query: q, items, truncated });
 }
 
 // Simple per-IP rate limit (isolate-local; a Cloudflare rate-limit rule in
@@ -413,11 +603,15 @@ async function searchFiles(request, cfg) {
 const rateBuckets = new Map();
 function rateLimited(request, path) {
   const ip = request.headers.get("cf-connecting-ip") || "unknown";
-  const limit = path.startsWith("/api/download") ? 60
-    : path.endsWith("/status") ? 300 : 120;
+  // Generous per-IP ceilings: download managers open many parallel Range
+  // connections, video preview seeks a lot, and friends may share one NAT.
+  // Search stays tighter because each query fans out to many Drive calls.
+  const kind = path.startsWith("/api/download") ? "dl"
+    : path === "/api/status" || path.endsWith("/status") ? "st"
+    : path === "/api/search" ? "search" : "api";
+  const limit = { dl: 600, st: 600, search: 60, api: 240 }[kind];
   const now = Date.now();
-  const key = ip + ":" + (path.startsWith("/api/download") ? "dl"
-    : path.endsWith("/status") ? "st" : "api");
+  const key = ip + ":" + kind;
   let bucket = rateBuckets.get(key);
   if (!bucket || now - bucket.start > 60_000) {
     bucket = { start: now, count: 0 };
@@ -445,20 +639,26 @@ function health(env, cfg) {
 
 async function listFolder(request, cfg) {
   // Short edge cache so repeat visits do not hit the Drive API every time.
+  // Keyed by the deterministic folder token, so legacy raw ids and tokens
+  // for the same folder share one entry.
+  const url = new URL(request.url);
+  const raw = url.searchParams.get("folder_id") || "";
+  const folderId = raw ? await detokenizeId(cfg, raw) : cfg.rootId;
   const cache = typeof caches !== "undefined" ? caches.default : null;
-  const cacheKey = new Request(new URL(request.url).origin + "/__list/" +
-    encodeURIComponent(new URL(request.url).searchParams.get("folder_id") || cfg.rootId));
-  if (cache) {
+  let cacheKey = null;
+  if (cache && folderId && ID_RE.test(folderId)) {
+    cacheKey = new Request(url.origin + "/__list/" +
+      encodeURIComponent(await tokenizeId(cfg, folderId)));
     try {
       const hit = await cache.match(cacheKey);
       if (hit) return hit;
     } catch {}
   }
   const res = await listFolderLive(request, cfg);
-  if (cache && res.ok) {
+  if (cache && cacheKey && res.ok) {
     try {
       const stored = new Response(res.clone().body, res);
-      stored.headers.set("cache-control", "public, max-age=60");
+      stored.headers.set("cache-control", "public, max-age=" + LIST_CACHE_TTL_S);
       await cache.put(cacheKey, stored);
     } catch {}
   }
@@ -467,8 +667,13 @@ async function listFolder(request, cfg) {
 
 async function listFolderLive(request, cfg) {
   const url = new URL(request.url);
-  const folderId = await detokenizeId(cfg, url.searchParams.get("folder_id") || "") || cfg.rootId;
-  if (!ID_RE.test(folderId)) return json({ error: "invalid folder_id" }, 400);
+  const raw = url.searchParams.get("folder_id") || "";
+  // An explicitly given but undecodable/invalid id is an error, never a
+  // silent fallback to the root listing.
+  let folderId = raw ? await detokenizeId(cfg, raw) : cfg.rootId;
+  if (!folderId || !ID_RE.test(folderId)) {
+    return json({ error: "invalid folder_id" }, 400);
+  }
 
   if (folderId !== cfg.rootId) {
     let meta;
@@ -477,8 +682,18 @@ async function listFolderLive(request, cfg) {
     } catch {
       return json({ error: "drive unavailable" }, 502);
     }
-    if (!meta) return json({ error: "not found" }, 404);
-    if (meta.trashed) return json({ error: "not found" }, 404);
+    if (!meta || meta.trashed) return json({ error: "not found" }, 404);
+    // A shortcut to a folder lists the target folder.
+    if (meta.mimeType === SHORTCUT_MIME && meta.shortcutDetails?.targetId) {
+      try {
+        const target = await fileMeta(cfg, meta.shortcutDetails.targetId);
+        if (!target || target.trashed) return json({ error: "not found" }, 404);
+        meta = target;
+        folderId = target.id;
+      } catch {
+        return json({ error: "drive unavailable" }, 502);
+      }
+    }
     if (meta.mimeType !== FOLDER_MIME) return json({ error: "not a folder" }, 400);
     let ok;
     try {
@@ -486,7 +701,7 @@ async function listFolderLive(request, cfg) {
     } catch {
       return json({ error: "drive unavailable" }, 502);
     }
-    if (!ok) return json({ error: "outside archive root" }, 403);
+    if (!ok) return json({ error: "not found" }, 404);
   }
 
   const items = [];
@@ -503,20 +718,11 @@ async function listFolderLive(request, cfg) {
         includeItemsFromAllDrives: "true",
       });
       if (pageToken) params.set("pageToken", pageToken);
-      const res = await driveFetch(cfg, "/files?" + params);
+      const res = await driveFetch(cfg, "/files?" + params, { timeoutMs: 20_000 });
       if (!res.ok) return json({ error: "drive unavailable" }, 502);
       const data = await res.json();
       for (const f of data.files || []) {
-        const targetMime = f.shortcutDetails?.targetMimeType || "";
-        const mime = targetMime || String(f.mimeType ?? "");
-        items.push({
-          id: await tokenizeId(cfg, String(f.id ?? "")),
-          name: String(f.name ?? ""),
-          mime_type: mime,
-          is_folder: mime === FOLDER_MIME,
-          size: Number(f.size) || 0,
-          modified_time: String(f.modifiedTime ?? ""),
-        });
+        items.push(await normalizeItem(cfg, f));
       }
       pageToken = data.nextPageToken || "";
       if (!pageToken) break;
@@ -528,16 +734,23 @@ async function listFolderLive(request, cfg) {
   return json({ folder_id: folderId === cfg.rootId ? "" : await tokenizeId(cfg, folderId), items, truncated });
 }
 
-function contentDisposition(name) {
+function contentDisposition(name, disposition = "attachment") {
   const fallback = name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_") || "download";
   return (
-    'attachment; filename="' + fallback + "\"; filename*=UTF-8''" +
+    disposition + '; filename="' + fallback + "\"; filename*=UTF-8''" +
     encodeURIComponent(name).replace(/['()*]/g, (c) =>
       "%" + c.charCodeAt(0).toString(16).toUpperCase())
   );
 }
 
-async function downloadFile(request, cfg, id, inline = false) {
+// Only these types may be served inline (preview); anything else requested
+// inline falls back to attachment so an uploaded HTML/SVG file can never
+// run script on this origin. The sandbox CSP below is the second layer.
+function inlineAllowed(mime) {
+  return /^(image|video|audio)\//.test(mime || "") || mime === "application/pdf";
+}
+
+async function downloadFile(request, env, cfg, id, inline = false) {
   if (!id) return json({ error: "missing id" }, 400);
   if (!ID_RE.test(id)) return json({ error: "invalid id" }, 400);
 
@@ -549,43 +762,65 @@ async function downloadFile(request, cfg, id, inline = false) {
     }
     return response;
   }
-  if ((meta.mimeType || "").startsWith("application/vnd.google-apps.")) {
+  // Google-native files download via export (Docs/Slides -> PDF,
+  // Sheets -> XLSX, Drawings -> PNG); other native types cannot export.
+  const isNative = (meta.mimeType || "").startsWith("application/vnd.google-apps.");
+  const exportFmt = isNative ? EXPORT_FORMATS[meta.mimeType] : null;
+  if (isNative && !exportFmt) {
     return json(
-      { error: "Google Docs/Sheets/Slides files cannot be downloaded directly; export them in Drive first" },
+      { error: "this Google file type cannot be exported for download" },
       400,
     );
   }
-  const status = blockedStatus(meta);
-  if (status.blocked) {
+  const downloadName = exportFmt
+    ? (meta.name || "download") + exportFmt.ext
+    : (meta.name || "download");
+  const servedMime = exportFmt ? exportFmt.mime : (meta.mimeType || "application/octet-stream");
+  const serveInline = inline && inlineAllowed(servedMime);
+
+  // Full status (metadata + probe, KV-cached) so HEAD and GET agree with
+  // the badge the visitor saw, including probe-only abuse blocks.
+  const { result: status } = await statusFor(env, cfg, meta.id);
+  if (status?.blocked) {
     return json(
       { error: "file is blocked by Google and cannot be downloaded", blocked: true, reason: status.reason },
       403,
     );
   }
+  if (status?.unavailable) {
+    return json({ error: status.reason, unavailable: true }, 503);
+  }
 
   if (request.method === "HEAD") {
     const out = new Headers(SECURITY_HEADERS);
     out.set("cache-control", "private, no-store");
+    out.set("content-security-policy", "default-src 'none'; sandbox");
     out.set("content-disposition",
-      (inline ? "inline" : "attachment") + '; filename="' +
-      (meta.name || "download").replace(/["\\]/g, "_") + '"');
-    if (meta.size) out.set("content-length", String(meta.size));
-    out.set("accept-ranges", "bytes");
-    out.set("content-type", meta.mimeType || "application/octet-stream");
+      contentDisposition(downloadName, serveInline ? "inline" : "attachment"));
+    if (!exportFmt && meta.size) out.set("content-length", String(meta.size));
+    if (!exportFmt) out.set("accept-ranges", "bytes");
+    out.set("content-type", servedMime);
     return new Response(null, { status: 200, headers: out });
   }
 
   const headers = {};
-  const range = request.headers.get("range");
-  if (range) headers.range = range;
-  const ifRange = request.headers.get("if-range");
-  if (ifRange) headers["if-range"] = ifRange;
+  if (!exportFmt) {
+    const range = request.headers.get("range");
+    if (range) headers.range = range;
+    const ifRange = request.headers.get("if-range");
+    if (ifRange) headers["if-range"] = ifRange;
+  }
 
   let res;
   try {
     res = await driveFetch(
       cfg,
-      "/files/" + encodeURIComponent(meta.id) + "?alt=media&supportsAllDrives=true",
+      exportFmt
+        ? "/files/" + encodeURIComponent(meta.id) +
+          "/export?mimeType=" + encodeURIComponent(exportFmt.mime) +
+          "&supportsAllDrives=true"
+        : "/files/" + encodeURIComponent(meta.id) +
+          "?alt=media&supportsAllDrives=true&acknowledgeAbuse=false",
       { headers },
     );
   } catch {
@@ -601,15 +836,20 @@ async function downloadFile(request, cfg, id, inline = false) {
     if (res.status === 403) {
       // Google refuses abusive files at download time even when metadata
       // looks clean; surface that as blocked instead of a generic 502.
-      let reason = "blocked by Google";
-      try {
-        const data = await res.json();
-        const msg = data?.error?.message || data?.error?.errors?.[0]?.reason || "";
-        if (msg) reason = String(msg).slice(0, 200);
-      } catch {}
+      // Quota/rate-limit 403s are temporary unavailability, not a block.
+      const verdict = await classify403(res);
+      if (verdict.unavailable) {
+        return json({ error: verdict.reason, unavailable: true }, 503);
+      }
       return json(
-        { error: "file is blocked by Google and cannot be downloaded", blocked: true, reason },
+        { error: "file is blocked by Google and cannot be downloaded", blocked: true, reason: verdict.reason },
         403,
+      );
+    }
+    if (res.status === 429) {
+      return json(
+        { error: "Google rate limit reached; try again later", unavailable: true },
+        503,
       );
     }
     // Never relay other Google error bodies; they may carry internals.
@@ -617,14 +857,17 @@ async function downloadFile(request, cfg, id, inline = false) {
   }
   const out = new Headers(SECURITY_HEADERS);
   out.set("cache-control", "private, no-store");
-  out.set("content-disposition", inline
-    ? "inline; filename=\"" + (meta.name || "download").replace(/["\\]/g, "_") + "\""
-    : contentDisposition(meta.name || "download"));
+  // Served files must never execute script on this origin, inline or not.
+  out.set("content-security-policy", "default-src 'none'; sandbox");
+  out.set("content-disposition",
+    contentDisposition(downloadName, serveInline ? "inline" : "attachment"));
   for (const h of ["content-length", "content-range", "accept-ranges", "etag", "last-modified"]) {
     const v = res.headers.get(h);
     if (v) out.set(h, v);
   }
-  out.set("content-type", res.headers.get("content-type") || meta.mimeType || "application/octet-stream");
+  out.set("content-type", exportFmt
+    ? exportFmt.mime
+    : (res.headers.get("content-type") || meta.mimeType || "application/octet-stream"));
   return new Response(res.body, { status: res.status, headers: out });
 }
 
@@ -632,7 +875,11 @@ export const __test = {
   resetCaches() {
     tokenCache = null;
     tokenInFlight = null;
+    idKeyCache = null;
     ancestryCache.clear();
+    metaCache.clear();
+    statusMemCache.clear();
+    rateBuckets.clear();
   },
 };
 
@@ -650,7 +897,11 @@ export default {
       if (!env.ASSETS) return json({ error: "frontend assets are not configured" }, 503);
       const assetRes = await env.ASSETS.fetch(request);
       const type = assetRes.headers.get("content-type") || "";
-      if (!type.includes("text/html")) return assetRes;
+      if (!type.includes("text/html")) {
+        const headers = new Headers(assetRes.headers);
+        for (const [k, v] of Object.entries(SECURITY_HEADERS)) headers.set(k, v);
+        return new Response(assetRes.body, { status: assetRes.status, headers });
+      }
       // The HTML shell gets the same security headers as the API, plus a
       // CSP that only allows this origin (inline script/style included).
       const headers = new Headers(assetRes.headers);
@@ -673,16 +924,17 @@ export default {
     }
     const cfg = config(env);
 
+    if (rateLimited(request, path)) {
+      return json({ error: "too many requests" }, 429, { "retry-after": "60" });
+    }
     if (path === "/healthz" || path === "/api/health") return health(env, cfg);
     if (!cfg) return json({ error: "viewer is not configured" }, 503);
 
     // /api/files is the primary listing route (xinu-archive parity);
     // /api/list stays as a compatibility alias.
-    if (rateLimited(request, path)) {
-      return json({ error: "too many requests" }, 429, { "retry-after": "60" });
-    }
     if (path === "/api/files" || path === "/api/list") return listFolder(request, cfg);
     if (path === "/api/search") return searchFiles(request, cfg);
+    if (path === "/api/status") return batchStatus(request, env, cfg);
 
     const safeId = (raw) => {
       try { return decodeURIComponent(raw); } catch { return ""; }
@@ -694,9 +946,9 @@ export default {
     // the file inline for in-page preview instead of as an attachment.
     const inline = url.searchParams.get("inline") === "1";
     m = path.match(/^\/api\/download\/([^/]+)$/);
-    if (m) return downloadFile(request, cfg, await detokenizeId(cfg, safeId(m[1])), inline);
+    if (m) return downloadFile(request, env, cfg, await detokenizeId(cfg, safeId(m[1])), inline);
     if (path === "/api/download") {
-      return downloadFile(request, cfg, await detokenizeId(cfg, url.searchParams.get("id") || ""), inline);
+      return downloadFile(request, env, cfg, await detokenizeId(cfg, url.searchParams.get("id") || ""), inline);
     }
 
     return json({ error: "not found" }, 404);
