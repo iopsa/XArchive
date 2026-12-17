@@ -1,7 +1,10 @@
-name = "xarcwork"
+# XArcWork deploys by overwriting the existing xinu-archive Worker, so the
+# Google secrets, KV binding, and viewer.example.com domain already attached to it
+# stay in place — only the code changes. Keep `name` as "xinu-archive".
+name = "xinu-archive"
 main = "src/index.js"
 compatibility_date = "2025-06-01"
-workers_dev = true
+workers_dev = false
 
 # Static frontend (public/) via Workers Assets. The Worker itself only
 # handles /api/* and /healthz; every other path is served from assets,
@@ -12,31 +15,25 @@ binding = "ASSETS"
 not_found_handling = "single-page-application"
 run_worker_first = ["/api/*", "/healthz"]
 
-# Public viewer domain. Uncomment after the zone is ready, or attach the
-# route in the Cloudflare dashboard (Workers > xarcwork > Settings > Domains
-# & Routes). Requires a proxied DNS record for viewer.example.com in the same zone.
-# routes = [
-#   { pattern = "viewer.example.com/*", zone_name = "viewer.example.com" },
-# ]
+# viewer.example.com is already attached to this Worker as a custom domain in the
+# Cloudflare dashboard; no routes block is needed here.
 
-# Optional KV cache for per-file malware/spam status results
-# (GET /api/files/:id/status). The Worker runs without it, just uncached.
-# To enable:
-#   npx wrangler kv namespace create STATUS_CACHE
-# then uncomment and fill in the id it prints:
-# [[kv_namespaces]]
-# binding = "STATUS_CACHE"
-# id = "REPLACE_WITH_KV_NAMESPACE_ID"
+# KV cache for per-file malware/spam status results
+# (GET /api/files/:id/status). This is the existing namespace already bound
+# to the xinu-archive Worker.
+[[kv_namespaces]]
+binding = "STATUS_CACHE"
+id = "0ef22f3e426a4f74b4b0345bd5fc9ec4"
 
 [vars]
-# Google Drive folder id that is the public archive root. Open the folder in
-# Drive; the id is the last part of the URL (.../folders/<ROOT_FOLDER_ID>).
+# Google Drive folder id that is the public archive root.
 ROOT_FOLDER_ID = "REPLACE_WITH_ROOT_FOLDER_ID"
 
 # Optional page title.
 SITE_TITLE = "Xinu Archive"
 
-# Google OAuth credentials are secrets, never vars:
+# Google OAuth credentials are secrets already stored on the Worker, never
+# vars and never committed:
 #   npx wrangler secret put GOOGLE_CLIENT_ID
 #   npx wrangler secret put GOOGLE_CLIENT_SECRET
 #   npx wrangler secret put GOOGLE_REFRESH_TOKEN

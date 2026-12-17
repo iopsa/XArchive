@@ -105,7 +105,19 @@ in (`.dev.vars` is git-ignored). No build step and no runtime dependencies;
 
 ## Deploy
 
+This repo is configured to **overwrite the existing `xinu-archive`
+Worker**: `wrangler.toml` carries that Worker name, the real
+`ROOT_FOLDER_ID`, and the existing `STATUS_CACHE` KV binding, so deploying
+keeps the Google secrets and the `viewer.example.com` custom domain already
+attached to the Worker — only the code changes. Secrets are never in this
+repo. Connect the GitHub repo via Workers Builds (below) or deploy by hand:
+
 ```bash
+npx wrangler login
+npx wrangler deploy
+```
+
+For a fresh Worker instead, the one-time setup is:
 npx wrangler login
 # 1. Set ROOT_FOLDER_ID (and SITE_TITLE) in wrangler.toml
 # 2. Create the status-cache KV namespace (optional but recommended),
