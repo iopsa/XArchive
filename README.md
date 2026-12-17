@@ -19,6 +19,17 @@ Trashed items are hidden, folders cannot be downloaded, and native Google
 formats (Docs/Sheets/Slides) return `400` — export them in Drive first if
 they should be downloadable.
 
+## Preview
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/preview-dark.png">
+  <img alt="XArcWork viewer — folder listing with download links and a blocked-file badge" src="docs/preview-light.png">
+</picture>
+
+*Sample data. The UI follows the visitor's system theme (light/dark)
+automatically; files Google blocks as malware/spam get a
+"⚠ Blocked by Google" badge and no download link.*
+
 ## Routes
 
 | Route | Description |
