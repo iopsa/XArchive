@@ -1,39 +1,17 @@
-# XArchive deploys by overwriting the existing xarchive Worker (renamed
-# from xinu-archive), so the
-# Google secrets, KV binding, and custom domain already attached to it
-# stay in place — only the code changes. Keep `name` as "xarchive".
 name = "xarchive"
 main = "src/index.js"
 compatibility_date = "2025-06-01"
 workers_dev = false
 
-# Static frontend (public/) via Workers Assets. The Worker itself only
-# handles /api/* and /healthz; every other path is served from assets,
-# with SPA fallback to index.html.
 [assets]
 directory = "./public"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
 run_worker_first = true
 
-# The custom domain is already attached to this Worker in the
-# Cloudflare dashboard; no routes block is needed here.
-
-# KV cache for per-file malware/spam status results
-# (GET /api/files/:id/status). This is the existing namespace already bound
-# to the xarchive Worker.
 [[kv_namespaces]]
 binding = "STATUS_CACHE"
 id = "0ef22f3e426a4f74b4b0345bd5fc9ec4"
 
 [vars]
-# ROOT_FOLDER_ID is a Worker secret (not committed): the Drive folder id
-# that is the public archive root.
-# Optional page title.
 SITE_TITLE = "XArchive"
-
-# Google OAuth credentials and ROOT_FOLDER_ID are secrets already stored
-# on the Worker, never vars and never committed:
-#   npx wrangler secret put GOOGLE_CLIENT_ID
-#   npx wrangler secret put GOOGLE_CLIENT_SECRET
-#   npx wrangler secret put GOOGLE_REFRESH_TOKEN
