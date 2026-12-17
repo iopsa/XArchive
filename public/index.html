@@ -4,6 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Xinu Archive</title>
+<meta name="description" content="Browse folders and download files from the archive.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Xinu Archive">
+<meta property="og:description" content="Browse folders and download files from the archive.">
+<meta name="twitter:card" content="summary">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f1ea">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#16140f">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <style>
   /* Ubuntu (bundled, UFL-licensed) — used only for file/folder names.
      Headline and body keep the serif. */
@@ -56,6 +64,7 @@
   .badge{display:inline-block;font:11px ui-monospace,Menlo,monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--warn);background:var(--warnbg);border:1px solid var(--warn);border-radius:999px;padding:2px 9px;margin-top:5px;white-space:nowrap}
   .badge-side{margin-top:0;font-size:10px;padding:3px 8px}
   .state{padding:40px 8px;color:var(--muted);font-style:italic}
+  .summary{padding:14px 8px 0;font:12.5px ui-monospace,Menlo,monospace;letter-spacing:.08em;color:var(--muted)}
   .foot{position:fixed;right:14px;bottom:12px;font:11px ui-monospace,Menlo,monospace;letter-spacing:.22em;text-transform:uppercase;color:var(--muted);background:var(--card);border:1px solid var(--line);border-radius:999px;padding:5px 12px;opacity:.85}
   @media (min-width:1024px){
     body{font-size:18px}
@@ -121,6 +130,7 @@
     <thead><tr><th>Type</th><th>Name</th><th class="hideS">Last modified</th><th>Size</th><th></th></tr></thead>
     <tbody id="rows"></tbody>
   </table>
+  <div class="summary" id="summary"></div>
   <div class="state" id="state">Reading archive index…</div>
   <div class="foot" id="footTitle">Xinu Archive</div>
 </div>
@@ -268,10 +278,21 @@
       tr.append(t,n,m,s,a);rows.appendChild(tr);
     });
     state.textContent=shown.length?'':(items.length?'Nothing matches the filter.':'This folder is empty.');
+    // Folder summary: counts + total size of what is shown.
+    var dirs=0,files=0,total=0;
+    shown.forEach(function(it){
+      if(it.is_folder)dirs++;else{files++;total+=Number(it.size)||0;}
+    });
+    var parts=[];
+    if(dirs)parts.push(dirs+(dirs===1?' folder':' folders'));
+    if(files)parts.push(files+(files===1?' file':' files'));
+    if(total)parts.push(fmtSize(total)+' total');
+    document.getElementById('summary').textContent=
+      parts.length?parts.join(' · ')+(needle?' (filtered)':''):'';
     checkStatuses(jobs,seq);
   }
   function load(){
-    renderCrumbs();state.textContent='Reading archive index…';rows.textContent='';
+    renderCrumbs();state.textContent='Reading archive index…';rows.textContent='';document.getElementById('summary').textContent='';
     var cur=stack[stack.length-1];
     fetch('/api/files'+(cur.id?'?folder_id='+encodeURIComponent(cur.id):''))
       .then(function(r){if(!r.ok)throw new Error(r.status);return r.json();})
