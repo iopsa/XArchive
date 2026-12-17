@@ -95,9 +95,11 @@ test("non-API paths delegate to Workers Assets; index.html is the viewer UI", as
   const html = await readFile(new URL("../public/index.html", import.meta.url), "utf8");
   assert.match(html, /id="q"/);
   assert.match(html, /id="crumbs"/);
-  assert.match(html, /\/api\/files/);
-  assert.match(html, /\/status/);
-  assert.match(html, /Blocked by Google/);
+  assert.match(html, /\/app\.js/);
+  const app = await readFile(new URL("../public/app.js", import.meta.url), "utf8");
+  assert.match(app, /\/api\/files/);
+  assert.match(app, /\/status/);
+  assert.match(app, /Blocked by Google/);
   assert.match(html, /\/style\.css/);
   const css = await readFile(new URL("../public/style.css", import.meta.url), "utf8");
   assert.match(css, /prefers-color-scheme:dark/);
