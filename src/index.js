@@ -2,16 +2,24 @@
 //
 // Connects directly to ONE Google Drive account via OAuth refresh token and
 // serves a public, no-login browser for a single root folder: list folders,
-// inspect files, download. Nothing else — no upload, no delete, no admin.
+// inspect files, check whether Google has blocked a file (malware/spam),
+// download. Nothing else — no upload, no delete, no admin.
+//
+// Layout (mirrors the previous xinu-archive Worker):
+//   /api/*   handled here
+//   /*       static frontend from Workers Assets (public/), binding ASSETS
 //
 // Secrets (wrangler secret put):
 //   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN
 // Vars (wrangler.toml):
 //   ROOT_FOLDER_ID  Drive folder id that is the public archive root
 //   SITE_TITLE      optional, defaults to "Xinu Archive"
+// Optional binding:
+//   STATUS_CACHE    KV namespace caching per-file blocked-status results.
+//                   The Worker runs fine without it (no cache).
 //
 // Only items under ROOT_FOLDER_ID are served: ancestry is verified by
-// walking Drive parents before listing/downloading any non-root id.
+// walking Drive parents before listing/checking/downloading any non-root id.
 
 const SECURITY_HEADERS = {
   "x-content-type-options": "nosniff",
@@ -27,6 +35,7 @@ const ID_RE = /^[A-Za-z0-9_-]{1,256}$/;
 const MAX_PAGES = 10; // 10 x 1000 = 10,000 entries per folder
 const MAX_DEPTH = 32;
 const ANCESTRY_TTL_MS = 5 * 60 * 1000;
+const STATUS_CACHE_TTL_S = 6 * 60 * 60; // KV expirationTtl for status results
 
 function json(body, status = 200, extra = {}) {
   return new Response(JSON.stringify(body), {
@@ -111,7 +120,9 @@ async function driveFetch(cfg, path, init = {}) {
 }
 
 async function fileMeta(cfg, id) {
-  const fields = "id,name,mimeType,size,modifiedTime,parents,trashed,driveId";
+  const fields =
+    "id,name,mimeType,size,modifiedTime,parents,trashed,driveId," +
+    "capabilities(canDownload),contentRestrictions(readOnly,reason,type)";
   const res = await driveFetch(
     cfg,
     "/files/" + encodeURIComponent(id) +
@@ -166,7 +177,113 @@ async function isUnderRoot(cfg, id, meta) {
   return false;
 }
 
+// Shared gate for file-scoped routes: meta + trash/folder checks + ancestry.
+// Returns { meta } or { response } with the error to send.
+async function gateFile(cfg, id, { allowFolder = false } = {}) {
+  let meta;
+  try {
+    meta = await fileMeta(cfg, id);
+  } catch {
+    return { response: json({ error: "drive unavailable" }, 502) };
+  }
+  if (!meta || meta.trashed) return { response: json({ error: "not found" }, 404) };
+  if (!allowFolder && meta.mimeType === FOLDER_MIME) {
+    return { response: json({ error: "not a file" }, 400) };
+  }
+  let ok;
+  try {
+    ok = await isUnderRoot(cfg, id, meta);
+  } catch {
+    return { response: json({ error: "drive unavailable" }, 502) };
+  }
+  if (!ok) return { response: json({ error: "outside archive root" }, 403) };
+  return { meta };
+}
+
+// --- Blocked (malware/spam) status ---
+//
+// Google flags abusive files two ways that are visible through Drive API v3
+// metadata: a contentRestrictions entry (reason mentions the abuse, e.g.
+// malware/spam) and capabilities.canDownload flipping to false, which is
+// also what makes alt=media downloads fail. Either signal means visitors
+// cannot download the file, so the status endpoint reports it as blocked
+// with the restriction reason when Google provides one.
+
+function blockedStatus(meta) {
+  const restrictions = Array.isArray(meta.contentRestrictions)
+    ? meta.contentRestrictions
+    : [];
+  const abuse = restrictions.find((r) =>
+    /malware|spam|abuse|virus|phishing/i.test(String(r?.reason || "") + " " + String(r?.type || "")),
+  );
+  const canDownload = meta.capabilities?.canDownload !== false;
+  if (abuse) {
+    return { blocked: true, reason: String(abuse.reason || abuse.type || "blocked by Google"), can_download: canDownload };
+  }
+  if (!canDownload) {
+    const other = restrictions.find((r) => r?.reason);
+    return {
+      blocked: true,
+      reason: other ? String(other.reason) : "download disabled by Google",
+      can_download: false,
+    };
+  }
+  return { blocked: false, reason: null, can_download: true };
+}
+
+async function fileStatus(env, cfg, id) {
+  if (!ID_RE.test(id)) return json({ error: "invalid id" }, 400);
+
+  // KV cache first; the binding is optional and any KV failure just
+  // degrades to an uncached live check.
+  const kv = env.STATUS_CACHE || null;
+  const cacheKey = "status:" + id;
+  if (kv) {
+    try {
+      const hit = await kv.get(cacheKey, "json");
+      if (hit && typeof hit.blocked === "boolean") {
+        return json({ ...hit, cached: true });
+      }
+    } catch {
+      // fall through to live check
+    }
+  }
+
+  const { meta, response } = await gateFile(cfg, id);
+  if (response) return response;
+
+  const result = {
+    id,
+    name: String(meta.name ?? ""),
+    ...blockedStatus(meta),
+    checked_at: new Date().toISOString(),
+  };
+  if (kv) {
+    try {
+      await kv.put(cacheKey, JSON.stringify(result), {
+        expirationTtl: STATUS_CACHE_TTL_S,
+      });
+    } catch {
+      // cache is best-effort only
+    }
+  }
+  return json({ ...result, cached: false });
+}
+
 // --- Routes ---
+
+function health(env, cfg) {
+  return json({
+    status: "ok",
+    configured: Boolean(cfg),
+    title: cfg ? cfg.title : (env.SITE_TITLE || "").trim() || "Xinu Archive",
+    root_configured: Boolean(
+      (env.ROOT_FOLDER_ID || "").trim() &&
+        env.ROOT_FOLDER_ID.trim() !== "REPLACE_WITH_ROOT_FOLDER_ID",
+    ),
+    status_cache: Boolean(env.STATUS_CACHE),
+  });
+}
 
 async function listFolder(request, cfg) {
   const url = new URL(request.url);
@@ -237,22 +354,17 @@ function contentDisposition(name) {
   );
 }
 
-async function downloadFile(request, cfg) {
-  const url = new URL(request.url);
-  const id = url.searchParams.get("id") || "";
+async function downloadFile(request, cfg, id) {
   if (!id) return json({ error: "missing id" }, 400);
   if (!ID_RE.test(id)) return json({ error: "invalid id" }, 400);
 
-  let meta;
-  try {
-    meta = await fileMeta(cfg, id);
-  } catch {
-    return json({ error: "drive unavailable" }, 502);
-  }
-  if (!meta) return json({ error: "not found" }, 404);
-  if (meta.trashed) return json({ error: "not found" }, 404);
-  if (meta.mimeType === FOLDER_MIME) {
-    return json({ error: "folders cannot be downloaded" }, 400);
+  const { meta, response } = await gateFile(cfg, id);
+  if (response) {
+    // Keep the friendlier folder message for downloads.
+    if (response.status === 400) {
+      return json({ error: "folders cannot be downloaded" }, 400);
+    }
+    return response;
   }
   if ((meta.mimeType || "").startsWith("application/vnd.google-apps.")) {
     return json(
@@ -260,13 +372,13 @@ async function downloadFile(request, cfg) {
       400,
     );
   }
-  let ok;
-  try {
-    ok = await isUnderRoot(cfg, id, meta);
-  } catch {
-    return json({ error: "drive unavailable" }, 502);
+  const status = blockedStatus(meta);
+  if (status.blocked) {
+    return json(
+      { error: "file is blocked by Google and cannot be downloaded", blocked: true, reason: status.reason },
+      403,
+    );
   }
-  if (!ok) return json({ error: "outside archive root" }, 403);
 
   const headers = {};
   const range = request.headers.get("range");
@@ -299,137 +411,6 @@ async function downloadFile(request, cfg) {
   return new Response(res.body, { status: res.status, headers: out });
 }
 
-function escapeHtml(s) {
-  return s.replace(/[&<>"']/g, (c) => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-  }[c]));
-}
-
-
-function uiHtml(title) {
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${title}</title>
-<style>
-  :root{--bg:#f4f1ea;--ink:#1d1a15;--muted:#7a7263;--line:#d8d0bf;--accent:#8a5a2b;--card:#fbf9f4}
-  @media (prefers-color-scheme:dark){:root{--bg:#16140f;--ink:#ece5d3;--muted:#9a917c;--line:#37321f;--accent:#d29a55;--card:#1e1b14}}
-  *{box-sizing:border-box}
-  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Georgia,'Times New Roman',serif}
-  .wrap{max-width:920px;margin:0 auto;padding:48px 20px 80px}
-  .kicker{font:12px/1 ui-monospace,Menlo,monospace;letter-spacing:.35em;color:var(--muted);text-transform:uppercase}
-  h1{font-size:44px;font-weight:400;margin:14px 0 6px}
-  h1 em{color:var(--accent)}
-  .lede{color:var(--muted);max-width:34em;margin:0 0 36px}
-  .bar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:12px 0}
-  .crumbs{font:13px ui-monospace,Menlo,monospace}
-  .crumbs button{background:none;border:0;color:var(--accent);cursor:pointer;font:inherit;padding:0}
-  .crumbs span{color:var(--muted);margin:0 6px}
-  #q{background:var(--card);border:1px solid var(--line);color:var(--ink);border-radius:999px;padding:8px 16px;font:14px ui-monospace,Menlo,monospace;min-width:200px}
-  table{width:100%;border-collapse:collapse;margin-top:8px}
-  th{font:11px ui-monospace,Menlo,monospace;letter-spacing:.2em;text-transform:uppercase;color:var(--muted);text-align:left;padding:14px 8px 8px}
-  td{padding:11px 8px;border-top:1px solid var(--line);vertical-align:top}
-  .name button{background:none;border:0;color:var(--ink);cursor:pointer;font:inherit;text-align:left;padding:0}
-  .name button:hover{color:var(--accent);text-decoration:underline}
-  .meta{font:13px ui-monospace,Menlo,monospace;color:var(--muted);white-space:nowrap}
-  .dl{font:12px ui-monospace,Menlo,monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:5px 12px;white-space:nowrap}
-  .dl:hover{border-color:var(--accent)}
-  .state{padding:40px 8px;color:var(--muted);font-style:italic}
-  .foot{margin-top:44px;font:12px ui-monospace,Menlo,monospace;letter-spacing:.25em;color:var(--muted);text-transform:uppercase}
-  @media (max-width:640px){h1{font-size:32px}.hideS{display:none}}
-</style>
-</head>
-<body>
-<div class="wrap">
-  <div class="kicker">蔵 · File Dossier</div>
-  <h1>A quiet place<br>for <em>everything.</em></h1>
-  <p class="lede">Browse folders, inspect file details, and download what you need.</p>
-  <div class="bar">
-    <nav class="crumbs" id="crumbs" aria-label="Breadcrumb"></nav>
-    <input id="q" type="search" placeholder="Filter this folder…" aria-label="Filter this folder">
-  </div>
-  <table>
-    <thead><tr><th>Type</th><th>Name</th><th class="hideS">Last modified</th><th>Size</th><th></th></tr></thead>
-    <tbody id="rows"></tbody>
-  </table>
-  <div class="state" id="state">Reading archive index…</div>
-  <div class="foot">${title} · Read only</div>
-</div>
-<script>
-(function(){
-  var stack=[{id:'',name:'Index of /'}], items=[];
-  var rows=document.getElementById('rows'), state=document.getElementById('state'),
-      crumbs=document.getElementById('crumbs'), q=document.getElementById('q');
-  function fmtSize(n){ if(!n) return '—'; var u=['B','KB','MB','GB','TB'],i=0;
-    while(n>=1024&&i<u.length-1){n/=1024;i++;} return n.toFixed(i?n<10?1:0:0)+' '+u[i]; }
-  function fmtDate(s){ if(!s) return '—'; var d=new Date(s);
-    return isNaN(d)?'—':d.toISOString().slice(0,10); }
-  function renderCrumbs(){
-    crumbs.textContent='';
-    stack.forEach(function(c,i){
-      if(i){var sep=document.createElement('span');sep.textContent='/';crumbs.appendChild(sep);}
-      var b=document.createElement('button');b.textContent=c.name;
-      b.onclick=function(){stack=stack.slice(0,i+1);load();};
-      crumbs.appendChild(b);
-    });
-  }
-  function render(){
-    var needle=q.value.trim().toLowerCase();
-    rows.textContent='';
-    var shown=items.filter(function(it){return !needle||it.name.toLowerCase().indexOf(needle)>=0;});
-    shown.forEach(function(it){
-      var tr=document.createElement('tr');
-      var t=document.createElement('td');t.className='meta';
-      t.textContent=it.is_folder?'DIR':(it.mime_type.split('/').pop()||'FILE').toUpperCase().slice(0,10);
-      var n=document.createElement('td');n.className='name';
-      if(it.is_folder){var b=document.createElement('button');b.textContent=it.name+'/';
-        b.onclick=function(){stack.push({id:it.id,name:it.name});q.value='';load();};
-        n.appendChild(b);}
-      else n.textContent=it.name;
-      var m=document.createElement('td');m.className='meta hideS';m.textContent=fmtDate(it.modified_time);
-      var s=document.createElement('td');s.className='meta';s.textContent=it.is_folder?'—':fmtSize(it.size);
-      var a=document.createElement('td');
-      if(!it.is_folder){var link=document.createElement('a');link.className='dl';
-        link.textContent='Download';
-        link.href='/api/download?id='+encodeURIComponent(it.id);
-        a.appendChild(link);}
-      tr.append(t,n,m,s,a);rows.appendChild(tr);
-    });
-    state.textContent=shown.length?'':(items.length?'Nothing matches the filter.':'This folder is empty.');
-  }
-  function load(){
-    renderCrumbs();state.textContent='Reading archive index…';rows.textContent='';
-    var cur=stack[stack.length-1];
-    fetch('/api/list'+(cur.id?'?folder_id='+encodeURIComponent(cur.id):''))
-      .then(function(r){if(!r.ok)throw new Error(r.status);return r.json();})
-      .then(function(d){items=d.items||[];render();
-        if(d.truncated)state.textContent='Listing truncated — showing the first '+items.length+' items.';})
-      .catch(function(){items=[];rows.textContent='';
-        state.textContent='The archive could not be read right now. Please try again later.';});
-  }
-  q.addEventListener('input',render);
-  load();
-})();
-</script>
-</body>
-</html>`;
-}
-
-function serveUI(cfg) {
-  return new Response(uiHtml(escapeHtml(cfg ? cfg.title : "Xinu Archive")), {
-    status: 200,
-    headers: {
-      "content-type": "text/html; charset=utf-8",
-      "cache-control": "public, max-age=300",
-      "content-security-policy":
-        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-      ...SECURITY_HEADERS,
-    },
-  });
-}
-
 export const __test = {
   resetCaches() {
     tokenCache = null;
@@ -440,24 +421,41 @@ export const __test = {
 
 export default {
   async fetch(request, env) {
+    env = env || {};
+    const url = new URL(request.url);
+    const path = url.pathname;
+
+    // Everything outside /api/* (and /healthz) is the static frontend,
+    // served by Workers Assets. With run_worker_first set in wrangler.toml
+    // those paths normally never reach this code; delegating here keeps
+    // local dev and tests working the same way.
+    if (!path.startsWith("/api/") && path !== "/healthz") {
+      if (env.ASSETS) return env.ASSETS.fetch(request);
+      return json({ error: "frontend assets are not configured" }, 503);
+    }
+
     if (request.method !== "GET") {
       return json({ error: "method not allowed" }, 405, { allow: "GET" });
     }
-    const url = new URL(request.url);
-    const cfg = config(env || {});
-    switch (url.pathname) {
-      case "/":
-        return serveUI(cfg);
-      case "/healthz":
-        return json({ status: "ok" });
-      case "/api/list":
-        if (!cfg) return json({ error: "viewer is not configured" }, 503);
-        return listFolder(request, cfg);
-      case "/api/download":
-        if (!cfg) return json({ error: "viewer is not configured" }, 503);
-        return downloadFile(request, cfg);
-      default:
-        return json({ error: "not found" }, 404);
+    const cfg = config(env);
+
+    if (path === "/healthz" || path === "/api/health") return health(env, cfg);
+    if (!cfg) return json({ error: "viewer is not configured" }, 503);
+
+    // /api/files is the primary listing route (xinu-archive parity);
+    // /api/list stays as a compatibility alias.
+    if (path === "/api/files" || path === "/api/list") return listFolder(request, cfg);
+
+    let m = path.match(/^\/api\/files\/([^/]+)\/status$/);
+    if (m) return fileStatus(env, cfg, decodeURIComponent(m[1]));
+
+    // /api/download/:id primary; /api/download?id= alias.
+    m = path.match(/^\/api\/download\/([^/]+)$/);
+    if (m) return downloadFile(request, cfg, decodeURIComponent(m[1]));
+    if (path === "/api/download") {
+      return downloadFile(request, cfg, url.searchParams.get("id") || "");
     }
+
+    return json({ error: "not found" }, 404);
   },
 };

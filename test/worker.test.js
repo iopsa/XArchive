@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import worker, { __test } from "../src/index.js";
 
 const env = {
@@ -61,37 +62,77 @@ function mockGoogle({ files = {}, children = {}, media = {}, failToken = false }
   };
 }
 
-test("GET / serves UI without leaking secrets", async () => {
-  const res = await worker.fetch(req("/"), env);
+test("non-API paths delegate to Workers Assets; index.html is the viewer UI", async () => {
+  const seen = [];
+  const assetsEnv = {
+    ...env,
+    ASSETS: {
+      async fetch(request) {
+        seen.push(new URL(request.url).pathname);
+        return new Response("<html>asset</html>", {
+          headers: { "content-type": "text/html" },
+        });
+      },
+    },
+  };
+  const res = await worker.fetch(req("/"), assetsEnv);
   assert.equal(res.status, 200);
-  const body = await res.text();
-  assert.match(body, /Xinu Archive/);
+  assert.equal(await res.text(), "<html>asset</html>");
+  await worker.fetch(req("/some/deep/path"), assetsEnv);
+  assert.deepEqual(seen, ["/", "/some/deep/path"]);
+
+  // Without the ASSETS binding the Worker says so instead of faking a UI.
+  assert.equal((await worker.fetch(req("/"), env)).status, 503);
+
+  // The shipped frontend: filter, breadcrumb, status badges, new API paths,
+  // and no secrets baked in.
+  const html = await readFile(new URL("../public/index.html", import.meta.url), "utf8");
+  assert.match(html, /id="q"/);
+  assert.match(html, /id="crumbs"/);
+  assert.match(html, /\/api\/files/);
+  assert.match(html, /\/status/);
+  assert.match(html, /Blocked by Google/);
+  assert.match(html, /prefers-color-scheme:dark/);
   for (const secret of ["cid", "csecret", "rtoken", "rootfolder"]) {
+    assert.ok(!html.includes(secret), secret);
+  }
+});
+
+test("health reports configuration without leaking secrets", async () => {
+  const res = await worker.fetch(req("/api/health"), env);
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.deepEqual(data, {
+    status: "ok",
+    configured: true,
+    title: "Xinu Archive",
+    root_configured: true,
+    status_cache: false,
+  });
+  const body = JSON.stringify(data);
+  for (const secret of ["csecret", "rtoken", "rootfolder"]) {
     assert.ok(!body.includes(secret), secret);
   }
-  assert.match(res.headers.get("content-security-policy"), /default-src 'none'/);
+  // /healthz stays as an alias; unconfigured still answers health.
+  assert.equal((await worker.fetch(req("/healthz"), env)).status, 200);
+  const bare = await (await worker.fetch(req("/api/health"), {})).json();
+  assert.equal(bare.configured, false);
+  assert.equal(bare.root_configured, false);
 });
 
-test("SITE_TITLE is used and escaped", async () => {
-  const res = await worker.fetch(req("/"), { ...env, SITE_TITLE: "<b>Hi</b>" });
-  const body = await res.text();
-  assert.match(body, /&lt;b&gt;Hi&lt;\/b&gt;/);
-  assert.ok(!body.includes("<b>Hi</b>"));
-});
-
-test("non-GET rejected, unknown path 404, healthz ok", async () => {
-  assert.equal((await worker.fetch(req("/", { method: "POST" }), env)).status, 405);
+test("non-GET rejected on API, unknown API path 404", async () => {
+  assert.equal((await worker.fetch(req("/api/files", { method: "POST" }), env)).status, 405);
   assert.equal((await worker.fetch(req("/api/admin/x"), env)).status, 404);
-  assert.deepEqual(await (await worker.fetch(req("/healthz"), env)).json(), { status: "ok" });
 });
 
-test("unconfigured env -> 503 on API, UI still serves", async () => {
+test("unconfigured env -> 503 on API routes", async () => {
+  assert.equal((await worker.fetch(req("/api/files"), {})).status, 503);
   assert.equal((await worker.fetch(req("/api/list"), {})).status, 503);
+  assert.equal((await worker.fetch(req("/api/files/file1/status"), {})).status, 503);
   assert.equal(
-    (await worker.fetch(req("/api/list"), { ...env, ROOT_FOLDER_ID: "REPLACE_WITH_ROOT_FOLDER_ID" })).status,
+    (await worker.fetch(req("/api/files"), { ...env, ROOT_FOLDER_ID: "REPLACE_WITH_ROOT_FOLDER_ID" })).status,
     503,
   );
-  assert.equal((await worker.fetch(req("/"), {})).status, 200);
 });
 
 test("list root: token exchange + Drive query, items normalized, token cached", async () => {
@@ -197,6 +238,144 @@ test("Google failure becomes generic 502 without relaying body", async () => {
     const res = await worker.fetch(req("/api/list"), env);
     assert.equal(res.status, 502);
     assert.ok(!(await res.text()).includes("bad refresh token detail"));
+  } finally {
+    g.restore();
+  }
+});
+
+function mockKV() {
+  const store = new Map();
+  const puts = [];
+  return {
+    store,
+    puts,
+    async get(key, type) {
+      const v = store.get(key);
+      if (v === undefined) return null;
+      return type === "json" ? JSON.parse(v) : v;
+    },
+    async put(key, value, opts) {
+      puts.push({ key, opts });
+      store.set(key, value);
+    },
+  };
+}
+
+const statusFiles = {
+  clean1: {
+    id: "clean1", name: "ok.zip", mimeType: "application/zip",
+    parents: ["rootfolder"], capabilities: { canDownload: true },
+  },
+  bad1: {
+    id: "bad1", name: "evil.exe", mimeType: "application/octet-stream",
+    parents: ["rootfolder"], capabilities: { canDownload: false },
+    contentRestrictions: [{ readOnly: true, reason: "This file has been identified as malware" }],
+  },
+  nodl1: {
+    id: "nodl1", name: "locked.pdf", mimeType: "application/pdf",
+    parents: ["rootfolder"], capabilities: { canDownload: false },
+  },
+  sub1: { id: "sub1", name: "Docs", mimeType: FOLDER, parents: ["rootfolder"] },
+  outside1: {
+    id: "outside1", name: "secret.bin", mimeType: "application/octet-stream",
+    parents: ["elsewhere"], capabilities: { canDownload: true },
+  },
+  elsewhere: { id: "elsewhere", name: "Else", mimeType: FOLDER, parents: [] },
+};
+
+test("status endpoint: clean, malware-blocked, and download-disabled files (no KV)", async () => {
+  const g = mockGoogle({ files: statusFiles });
+  try {
+    const clean = await (await worker.fetch(req("/api/files/clean1/status"), env)).json();
+    assert.equal(clean.blocked, false);
+    assert.equal(clean.can_download, true);
+    assert.equal(clean.reason, null);
+    assert.equal(clean.cached, false);
+
+    const bad = await (await worker.fetch(req("/api/files/bad1/status"), env)).json();
+    assert.equal(bad.blocked, true);
+    assert.match(bad.reason, /malware/);
+    assert.equal(bad.can_download, false);
+
+    const nodl = await (await worker.fetch(req("/api/files/nodl1/status"), env)).json();
+    assert.equal(nodl.blocked, true);
+    assert.equal(nodl.can_download, false);
+
+    // Ancestry, folder, missing, and invalid ids behave like download.
+    assert.equal((await worker.fetch(req("/api/files/outside1/status"), env)).status, 403);
+    assert.equal((await worker.fetch(req("/api/files/sub1/status"), env)).status, 400);
+    assert.equal((await worker.fetch(req("/api/files/missing1/status"), env)).status, 404);
+    assert.equal((await worker.fetch(req("/api/files/bad%20id/status"), env)).status, 400);
+  } finally {
+    g.restore();
+  }
+});
+
+test("status endpoint uses KV cache when bound, survives KV failure", async () => {
+  const kv = mockKV();
+  const kvEnv = { ...env, STATUS_CACHE: kv };
+  const g = mockGoogle({ files: statusFiles });
+  try {
+    const first = await (await worker.fetch(req("/api/files/bad1/status"), kvEnv)).json();
+    assert.equal(first.cached, false);
+    assert.equal(kv.puts.length, 1);
+    assert.equal(kv.puts[0].key, "status:bad1");
+    assert.ok(kv.puts[0].opts.expirationTtl > 0);
+    const metaCalls = () =>
+      g.calls.filter((c) => c.url.pathname === "/drive/v3/files/bad1").length;
+    const before = metaCalls();
+    const second = await (await worker.fetch(req("/api/files/bad1/status"), kvEnv)).json();
+    assert.equal(second.cached, true);
+    assert.equal(second.blocked, true);
+    assert.equal(metaCalls(), before); // served from KV, no Drive call
+
+    const health = await (await worker.fetch(req("/api/health"), kvEnv)).json();
+    assert.equal(health.status_cache, true);
+  } finally {
+    g.restore();
+  }
+
+  // A broken KV binding must not break the endpoint.
+  const brokenEnv = {
+    ...env,
+    STATUS_CACHE: {
+      async get() { throw new Error("kv down"); },
+      async put() { throw new Error("kv down"); },
+    },
+  };
+  const g2 = mockGoogle({ files: statusFiles });
+  try {
+    const res = await worker.fetch(req("/api/files/clean1/status"), brokenEnv);
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).blocked, false);
+  } finally {
+    g2.restore();
+  }
+});
+
+test("/api/files is the listing route; /api/download/:id streams; blocked download 403", async () => {
+  const g = mockGoogle({
+    files: statusFiles,
+    children: { rootfolder: [{ id: "clean1", name: "ok.zip", mimeType: "application/zip", size: "3" }] },
+    media: { clean1: "zip" },
+  });
+  try {
+    const list = await (await worker.fetch(req("/api/files"), env)).json();
+    assert.equal(list.items[0].id, "clean1");
+
+    const dl = await worker.fetch(req("/api/download/clean1"), env);
+    assert.equal(dl.status, 200);
+    assert.equal(await dl.text(), "zip");
+
+    const blocked = await worker.fetch(req("/api/download/bad1"), env);
+    assert.equal(blocked.status, 403);
+    const body = await blocked.json();
+    assert.equal(body.blocked, true);
+    assert.match(body.reason, /malware/);
+    // No media request was made for the blocked file.
+    assert.ok(!g.calls.some(
+      (c) => c.url.pathname === "/drive/v3/files/bad1" && c.url.searchParams.get("alt") === "media",
+    ));
   } finally {
     g.restore();
   }

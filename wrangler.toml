@@ -3,12 +3,30 @@ main = "src/index.js"
 compatibility_date = "2025-06-01"
 workers_dev = true
 
+# Static frontend (public/) via Workers Assets. The Worker itself only
+# handles /api/* and /healthz; every other path is served from assets,
+# with SPA fallback to index.html.
+[assets]
+directory = "./public"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*", "/healthz"]
+
 # Public viewer domain. Uncomment after the zone is ready, or attach the
 # route in the Cloudflare dashboard (Workers > xarcwork > Settings > Domains
 # & Routes). Requires a proxied DNS record for viewer.example.com in the same zone.
 # routes = [
 #   { pattern = "viewer.example.com/*", zone_name = "viewer.example.com" },
 # ]
+
+# Optional KV cache for per-file malware/spam status results
+# (GET /api/files/:id/status). The Worker runs without it, just uncached.
+# To enable:
+#   npx wrangler kv namespace create STATUS_CACHE
+# then uncomment and fill in the id it prints:
+# [[kv_namespaces]]
+# binding = "STATUS_CACHE"
+# id = "REPLACE_WITH_KV_NAMESPACE_ID"
 
 [vars]
 # Google Drive folder id that is the public archive root. Open the folder in
