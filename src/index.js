@@ -10,9 +10,9 @@
 //   /*       static frontend from Workers Assets (public/), binding ASSETS
 //
 // Secrets (wrangler secret put):
-//   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN
+//   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN,
+//   ROOT_FOLDER_ID (Drive folder id that is the public archive root)
 // Vars (wrangler.toml):
-//   ROOT_FOLDER_ID  Drive folder id that is the public archive root
 //   SITE_TITLE      optional, defaults to "XArchive"
 // Optional binding:
 //   STATUS_CACHE    KV namespace caching per-file blocked-status results.
@@ -47,6 +47,50 @@ function json(body, status = 200, extra = {}) {
       ...extra,
     },
   });
+}
+
+// --- Opaque id tokens ---
+// Real Drive ids never leave the Worker: listing/search responses carry
+// AES-GCM-encrypted tokens (key derived from the refresh-token secret),
+// and download/status/listing endpoints decrypt them server-side. Legacy
+// raw ids are still accepted (ancestry-checked as before) so old links
+// keep working.
+let idKeyCache = null;
+async function idKey(cfg) {
+  if (idKeyCache && idKeyCache.src === cfg.refreshToken) return idKeyCache.key;
+  const digest = await crypto.subtle.digest(
+    "SHA-256", new TextEncoder().encode("xarchive-id-token:" + cfg.refreshToken));
+  const key = await crypto.subtle.importKey("raw", digest, "AES-GCM", false,
+    ["encrypt", "decrypt"]);
+  idKeyCache = { src: cfg.refreshToken, key };
+  return key;
+}
+function b64url(bytes) {
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+async function tokenizeId(cfg, id) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv }, await idKey(cfg), new TextEncoder().encode(id)));
+  const out = new Uint8Array(iv.length + ct.length);
+  out.set(iv); out.set(ct, iv.length);
+  return "t." + b64url(out);
+}
+async function detokenizeId(cfg, raw) {
+  if (!raw || !raw.startsWith("t.")) return raw; // legacy raw id
+  try {
+    let b64 = raw.slice(2).replace(/-/g, "+").replace(/_/g, "/");
+    while (b64.length % 4) b64 += "=";
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const pt = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: bytes.slice(0, 12) }, await idKey(cfg),
+      bytes.slice(12));
+    return new TextDecoder().decode(pt);
+  } catch {
+    return "";
+  }
 }
 
 function config(env) {
@@ -305,7 +349,7 @@ async function fileStatus(env, cfg, id) {
     if (probe) status = probe;
   }
   const result = {
-    id: meta.id,
+    id: await tokenizeId(cfg, meta.id),
     name: String(meta.name ?? ""),
     ...status,
     checked_at: new Date().toISOString(),
@@ -353,7 +397,7 @@ async function searchFiles(request, cfg) {
     if (!ok) continue;
     const mime = f.shortcutDetails?.targetMimeType || String(f.mimeType ?? "");
     items.push({
-      id: String(f.id ?? ""),
+      id: await tokenizeId(cfg, String(f.id ?? "")),
       name: String(f.name ?? ""),
       mime_type: mime,
       is_folder: mime === FOLDER_MIME,
@@ -423,7 +467,7 @@ async function listFolder(request, cfg) {
 
 async function listFolderLive(request, cfg) {
   const url = new URL(request.url);
-  const folderId = url.searchParams.get("folder_id") || cfg.rootId;
+  const folderId = await detokenizeId(cfg, url.searchParams.get("folder_id") || "") || cfg.rootId;
   if (!ID_RE.test(folderId)) return json({ error: "invalid folder_id" }, 400);
 
   if (folderId !== cfg.rootId) {
@@ -466,7 +510,7 @@ async function listFolderLive(request, cfg) {
         const targetMime = f.shortcutDetails?.targetMimeType || "";
         const mime = targetMime || String(f.mimeType ?? "");
         items.push({
-          id: String(f.id ?? ""),
+          id: await tokenizeId(cfg, String(f.id ?? "")),
           name: String(f.name ?? ""),
           mime_type: mime,
           is_folder: mime === FOLDER_MIME,
@@ -481,7 +525,7 @@ async function listFolderLive(request, cfg) {
   } catch {
     return json({ error: "drive unavailable" }, 502);
   }
-  return json({ folder_id: folderId, items, truncated });
+  return json({ folder_id: folderId === cfg.rootId ? "" : await tokenizeId(cfg, folderId), items, truncated });
 }
 
 function contentDisposition(name) {
@@ -644,15 +688,15 @@ export default {
       try { return decodeURIComponent(raw); } catch { return ""; }
     };
     let m = path.match(/^\/api\/files\/([^/]+)\/status$/);
-    if (m) return fileStatus(env, cfg, safeId(m[1]));
+    if (m) return fileStatus(env, cfg, await detokenizeId(cfg, safeId(m[1])));
 
     // /api/download/:id primary; /api/download?id= alias. ?inline=1 serves
     // the file inline for in-page preview instead of as an attachment.
     const inline = url.searchParams.get("inline") === "1";
     m = path.match(/^\/api\/download\/([^/]+)$/);
-    if (m) return downloadFile(request, cfg, safeId(m[1]), inline);
+    if (m) return downloadFile(request, cfg, await detokenizeId(cfg, safeId(m[1])), inline);
     if (path === "/api/download") {
-      return downloadFile(request, cfg, url.searchParams.get("id") || "", inline);
+      return downloadFile(request, cfg, await detokenizeId(cfg, url.searchParams.get("id") || ""), inline);
     }
 
     return json({ error: "not found" }, 404);

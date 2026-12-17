@@ -158,8 +158,9 @@ test("list root: token exchange + Drive query, items normalized, token cached", 
     const res = await worker.fetch(req("/api/list"), env);
     assert.equal(res.status, 200);
     const data = await res.json();
-    assert.equal(data.folder_id, "rootfolder");
-    assert.deepEqual(data.items[0], {
+    assert.equal(data.folder_id, ""); // root id never leaves the Worker
+    assert.match(data.items[0].id, /^t\.[A-Za-z0-9_-]+$/); // opaque token
+    assert.deepEqual({ ...data.items[0], id: "sub1" }, {
       id: "sub1", name: "Docs", mime_type: FOLDER, is_folder: true,
       size: 0, modified_time: "2026-01-01T00:00:00Z",
     });
@@ -371,9 +372,11 @@ test("/api/files is the listing route; /api/download/:id streams; blocked downlo
   });
   try {
     const list = await (await worker.fetch(req("/api/files"), env)).json();
-    assert.equal(list.items[0].id, "clean1");
+    assert.match(list.items[0].id, /^t\.[A-Za-z0-9_-]+$/);
+    assert.notEqual(list.items[0].id, "clean1");
 
-    const dl = await worker.fetch(req("/api/download/clean1"), env);
+    // Download via the opaque token from the listing.
+    const dl = await worker.fetch(req("/api/download/" + list.items[0].id), env);
     assert.equal(dl.status, 200);
     assert.equal(await dl.text(), "zip");
 
@@ -531,7 +534,9 @@ test("global search returns only items under the root", async () => {
     const res = await worker.fetch(req("/api/search?q=report"), env);
     assert.equal(res.status, 200);
     const data = await res.json();
-    assert.deepEqual(data.items.map((i) => i.id), ["hit1"]);
+    assert.equal(data.items.length, 1);
+    assert.match(data.items[0].id, /^t\.[A-Za-z0-9_-]+$/);
+    assert.equal(data.items[0].name, "report-final.pdf");
     assert.equal((await worker.fetch(req("/api/search?q=x"), env)).status, 400);
   } finally {
     globalThis.fetch = orig;
