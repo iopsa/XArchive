@@ -576,6 +576,8 @@
     document.documentElement.dataset.theme=mode;
     try{localStorage.setItem('xarchive-theme',mode);}catch(e){}
   });
+  if(window.matchMedia&&window.matchMedia('(max-width:640px)').matches)
+    q.placeholder='Filter\u2026';
   fetch('/api/health').then(function(r){return r.json();}).then(function(d){
     if(d&&d.title){document.title=d.title;
       document.getElementById('footTitle').textContent=d.title;}
