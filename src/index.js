@@ -136,6 +136,10 @@ async function fileMeta(cfg, id) {
 // --- Ancestry: id must live under the root folder ---
 
 const ancestryCache = new Map(); // rootId:id -> expiresAt (positive only)
+function ancestryRemember(key) {
+  if (ancestryCache.size > 5000) ancestryCache.clear();
+  ancestryCache.set(key, Date.now() + ANCESTRY_TTL_MS);
+}
 
 async function isUnderRoot(cfg, id, meta) {
   if (id === cfg.rootId) return true;
@@ -154,12 +158,12 @@ async function isUnderRoot(cfg, id, meta) {
       if (node.trashed) continue;
       // Root may be a Shared Drive id: everything in that drive is in scope.
       if (node.driveId && node.driveId === cfg.rootId) {
-        ancestryCache.set(cacheKey, Date.now() + ANCESTRY_TTL_MS);
+        ancestryRemember(cacheKey);
         return true;
       }
       for (const parent of node.parents || []) {
         if (parent === cfg.rootId) {
-          ancestryCache.set(cacheKey, Date.now() + ANCESTRY_TTL_MS);
+          ancestryRemember(cacheKey);
           return true;
         }
         if (!seen.has(parent)) {
@@ -318,6 +322,68 @@ async function fileStatus(env, cfg, id) {
   return json({ ...result, cached: false });
 }
 
+// Global name search across the whole Drive account, then ancestry-filtered
+// so only items under the root are ever returned.
+async function searchFiles(request, cfg) {
+  const url = new URL(request.url);
+  const q = (url.searchParams.get("q") || "").trim().slice(0, 100);
+  if (q.length < 2) return json({ error: "query too short" }, 400);
+  const escaped = q.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+  const params = new URLSearchParams({
+    q: "name contains '" + escaped + "' and trashed = false",
+    fields: "files(id,name,mimeType,size,modifiedTime,parents,shortcutDetails(targetId,targetMimeType))",
+    pageSize: "100",
+    orderBy: "folder,name",
+    supportsAllDrives: "true",
+    includeItemsFromAllDrives: "true",
+  });
+  let data;
+  try {
+    const res = await driveFetch(cfg, "/files?" + params);
+    if (!res.ok) return json({ error: "drive unavailable" }, 502);
+    data = await res.json();
+  } catch {
+    return json({ error: "drive unavailable" }, 502);
+  }
+  const items = [];
+  for (const f of data.files || []) {
+    if (items.length >= 50) break;
+    let ok = false;
+    try { ok = await isUnderRoot(cfg, f.id, f); } catch { ok = false; }
+    if (!ok) continue;
+    const mime = f.shortcutDetails?.targetMimeType || String(f.mimeType ?? "");
+    items.push({
+      id: String(f.id ?? ""),
+      name: String(f.name ?? ""),
+      mime_type: mime,
+      is_folder: mime === FOLDER_MIME,
+      size: Number(f.size) || 0,
+      modified_time: String(f.modifiedTime ?? ""),
+    });
+  }
+  return json({ query: q, items, truncated: (data.files || []).length > items.length });
+}
+
+// Simple per-IP rate limit (isolate-local; a Cloudflare rate-limit rule in
+// the dashboard is the stronger layer). Protects the Drive API quota.
+const rateBuckets = new Map();
+function rateLimited(request, path) {
+  const ip = request.headers.get("cf-connecting-ip") || "unknown";
+  const limit = path.startsWith("/api/download") ? 60
+    : path.endsWith("/status") ? 300 : 120;
+  const now = Date.now();
+  const key = ip + ":" + (path.startsWith("/api/download") ? "dl"
+    : path.endsWith("/status") ? "st" : "api");
+  let bucket = rateBuckets.get(key);
+  if (!bucket || now - bucket.start > 60_000) {
+    bucket = { start: now, count: 0 };
+    rateBuckets.set(key, bucket);
+    if (rateBuckets.size > 10000) rateBuckets.clear();
+  }
+  bucket.count++;
+  return bucket.count > limit;
+}
+
 // --- Routes ---
 
 function health(env, cfg) {
@@ -422,7 +488,8 @@ function contentDisposition(name) {
   const fallback = name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_") || "download";
   return (
     'attachment; filename="' + fallback + "\"; filename*=UTF-8''" +
-    encodeURIComponent(name)
+    encodeURIComponent(name).replace(/['()*]/g, (c) =>
+      "%" + c.charCodeAt(0).toString(16).toUpperCase())
   );
 }
 
@@ -545,11 +612,16 @@ export default {
       const headers = new Headers(assetRes.headers);
       for (const [k, v] of Object.entries(SECURITY_HEADERS)) headers.set(k, v);
       headers.set("content-security-policy",
-        "default-src 'self'; script-src 'self' 'unsafe-inline'; " +
-        "style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
-        "media-src 'self'; font-src 'self'; connect-src 'self'; " +
-        "frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
-      return new Response(assetRes.body, { status: assetRes.status, headers });
+        "default-src 'self'; script-src 'self'; style-src 'self'; " +
+        "img-src 'self' data:; media-src 'self'; font-src 'self'; " +
+        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; " +
+        "form-action 'none'");
+      // og:image must be absolute for some scrapers; build it from the
+      // request origin so no personal domain is baked into the repo.
+      const html = (await assetRes.text()).replace(
+        'content="/og.png"', 'content="' + url.origin + '/og.png"');
+      headers.delete("content-length");
+      return new Response(html, { status: assetRes.status, headers });
     }
 
     if (request.method !== "GET" && request.method !== "HEAD") {
@@ -562,7 +634,11 @@ export default {
 
     // /api/files is the primary listing route (xinu-archive parity);
     // /api/list stays as a compatibility alias.
+    if (rateLimited(request, path)) {
+      return json({ error: "too many requests" }, 429, { "retry-after": "60" });
+    }
     if (path === "/api/files" || path === "/api/list") return listFolder(request, cfg);
+    if (path === "/api/search") return searchFiles(request, cfg);
 
     const safeId = (raw) => {
       try { return decodeURIComponent(raw); } catch { return ""; }

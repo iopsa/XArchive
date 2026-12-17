@@ -13,117 +13,8 @@
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f1ea">
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#16140f">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<style>
-  /* Ubuntu (bundled, UFL-licensed) — used only for file/folder names.
-     Headline and body keep the serif. */
-  @font-face{font-family:'Ubuntu';src:url('/fonts/ubuntu-400.woff2') format('woff2');font-weight:400;font-style:normal;font-display:swap}
-  @font-face{font-family:'Ubuntu';src:url('/fonts/ubuntu-500.woff2') format('woff2');font-weight:500;font-style:normal;font-display:swap}
-  :root{--bg:#f4f1ea;--ink:#1d1a15;--muted:#7a7263;--line:#d8d0bf;--accent:#8a5a2b;--card:#fbf9f4;--warn:#a33b2e;--warnbg:#f7e3de}
-  @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#16140f;--ink:#ece5d3;--muted:#9a917c;--line:#37321f;--accent:#d29a55;--card:#1e1b14;--warn:#e08a7a;--warnbg:#3a201b}}
-  :root[data-theme="dark"]{--bg:#16140f;--ink:#ece5d3;--muted:#9a917c;--line:#37321f;--accent:#d29a55;--card:#1e1b14;--warn:#e08a7a;--warnbg:#3a201b}
-  *{box-sizing:border-box}
-  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Georgia,'Times New Roman',serif}
-  .wrap{max-width:1280px;margin:0 auto;padding:48px 24px 80px}
-  .toprow{display:flex;align-items:center;justify-content:space-between;gap:12px}
-  /* Light/dark slider switch with sun/moon icons inside */
-  .theme-switch{display:inline-flex;cursor:pointer;user-select:none}
-  .theme-switch input{position:absolute;opacity:0;width:0;height:0}
-  .theme-switch .track{width:52px;height:26px;border:1px solid var(--line);border-radius:999px;background:var(--card);position:relative;transition:background .2s;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 6px}
-  .theme-switch .track svg{width:13px;height:13px;color:var(--muted);flex:none;z-index:1;transition:color .2s}
-  .theme-switch .ico-sun{color:#fff}
-  .theme-switch input:checked + .track .ico-sun{color:var(--muted)}
-  .theme-switch input:checked + .track .ico-moon{color:#fff}
-  .theme-switch .thumb{position:absolute;top:2px;left:2px;width:20px;height:20px;border-radius:50%;background:var(--accent);transition:left .2s}
-  .theme-switch input:checked + .track .thumb{left:28px}
-  .theme-switch input:focus-visible + .track{outline:2px solid var(--accent);outline-offset:2px}
-  .kicker{font:12px/1 ui-monospace,Menlo,monospace;letter-spacing:.35em;color:var(--muted);text-transform:uppercase}
-  h1{font-size:44px;font-weight:400;margin:14px 0 6px}
-  h1 em{color:var(--accent)}
-  .lede{color:var(--muted);max-width:34em;margin:0 0 36px}
-  .bar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:12px 0}
-  .crumbs{font:13px ui-monospace,Menlo,monospace}
-  .crumbs button{background:none;border:0;color:var(--accent);cursor:pointer;font:inherit;padding:0}
-  .crumbs span{color:var(--muted);margin:0 6px}
-  #q{background:var(--card);border:1px solid var(--line);color:var(--ink);border-radius:999px;padding:8px 16px;font:14px ui-monospace,Menlo,monospace;min-width:200px}
-  table{width:100%;border-collapse:collapse;margin-top:8px;table-layout:fixed}
-  col.c-type{width:40px}col.c-mod{width:112px}col.c-size{width:76px}col.c-act{width:176px}
-  th{font:11px ui-monospace,Menlo,monospace;letter-spacing:.14em;white-space:nowrap;text-transform:uppercase;color:var(--muted);text-align:left;padding:14px 8px 8px}
-  td{padding:11px 8px;border-top:1px solid var(--line);vertical-align:top;min-width:0}
-  .name{font-family:'Ubuntu',system-ui,sans-serif}
-  /* Long names truncate with … to fit the screen; tap a file name (or
-     hover on desktop) to see it in full. */
-  .nm{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;flex:1;min-width:0}
-  .nm.full{white-space:normal;word-break:break-word}
-  .name .nm{cursor:pointer}
-  .name button{background:none;border:0;color:var(--ink);cursor:pointer;font:inherit;font-weight:500;text-align:left;padding:0;width:100%}
-  .name button:hover{color:var(--accent);text-decoration:underline}
-  .meta{font:13px ui-monospace,Menlo,monospace;color:var(--muted);white-space:nowrap}
-  .type-ico{display:inline-flex;color:var(--accent)}
-  .type-ico svg{width:19px;height:19px}
-  .dl{font:12px ui-monospace,Menlo,monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:5px 12px;white-space:nowrap}
-  .dl:hover{border-color:var(--accent)}
-  .badge{display:inline-block;font:11px ui-monospace,Menlo,monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--warn);background:var(--warnbg);border:1px solid var(--warn);border-radius:999px;padding:2px 9px;margin-top:5px;white-space:nowrap}
-  .badge-side{margin-top:0;font-size:10px;padding:3px 8px}
-  th.sortable{cursor:pointer;user-select:none}
-  th.sortable:hover{color:var(--accent)}
-  .act{display:flex;gap:6px;justify-content:flex-end;align-items:center}
-  .icon-btn{background:none;border:1px solid var(--line);border-radius:999px;color:var(--accent);cursor:pointer;width:30px;height:30px;display:inline-flex;align-items:center;justify-content:center;padding:0;flex:none}
-  .icon-btn:hover{border-color:var(--accent)}
-  .icon-btn svg{width:15px;height:15px}
-  .crumbs{display:flex;align-items:center;min-width:0;overflow:hidden}
-  .crumbs button{max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .preview{position:fixed;inset:0;background:rgba(10,9,6,.82);display:none;align-items:center;justify-content:center;z-index:50;padding:20px}
-  .preview.open{display:flex}
-  .preview .box{max-width:min(920px,100%);max-height:100%;display:flex;flex-direction:column;gap:10px}
-  .preview .bar2{display:flex;justify-content:space-between;align-items:center;gap:12px;color:#ece5d3;font-family:'Ubuntu',system-ui,sans-serif}
-  .preview .bar2 .nm{color:#ece5d3}
-  .preview img,.preview video{max-width:100%;max-height:78vh;border-radius:10px;background:#000}
-  .preview audio{width:min(560px,90vw)}
-  .preview .close{background:none;border:1px solid #555;border-radius:999px;color:#ece5d3;width:34px;height:34px;cursor:pointer;font-size:16px;flex:none}
-  .toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,16px);background:var(--ink);color:var(--bg);font-family:'Ubuntu',system-ui,sans-serif;font-size:14px;padding:10px 20px;border-radius:999px;opacity:0;pointer-events:none;transition:opacity .25s,transform .25s;z-index:60;box-shadow:0 6px 24px rgba(0,0,0,.25)}
-  .toast.show{opacity:1;transform:translate(-50%,0)}
-  .state{padding:40px 8px;color:var(--muted);font-style:italic}
-  .summary{padding:14px 8px 0;font:12.5px ui-monospace,Menlo,monospace;letter-spacing:.08em;color:var(--muted)}
-  .foot{position:fixed;right:14px;bottom:12px;font:11px ui-monospace,Menlo,monospace;letter-spacing:.22em;text-transform:uppercase;color:var(--muted);background:var(--card);border:1px solid var(--line);border-radius:999px;padding:5px 12px;opacity:.85}
-  @media (min-width:1024px){
-    body{font-size:18px}
-    h1{font-size:62px}
-    .name{font-size:18.5px}
-    .meta{font-size:14px}
-    .type-ico svg{width:23px;height:23px}
-    td{padding:15px 10px}
-    .dl{font-size:12.5px;padding:7px 16px}
-    #q{font-size:15px;padding:10px 18px}
-  }
-  @media (max-width:640px){
-    body{font-size:15px}
-    .wrap{padding:30px 14px 56px}
-    h1{font-size:30px}
-    .lede{margin-bottom:24px;font-size:15px}
-    .hideS{display:none}
-    col.c-type{width:34px}col.c-size{width:62px}col.c-act{width:150px}
-    th{padding:12px 5px 7px}
-    td{padding:10px 5px}
-    .name{font-size:14.5px}
-    .meta{font-size:12px}
-    .dl{font-size:11px;padding:5px 9px}
-    .badge{font-size:10px;padding:2px 7px}
-    .bar{gap:8px}
-    .crumbs{font-size:12.5px}
-    #q{flex:1;min-width:0;font-size:13px;padding:7px 13px}
-  }
-  @media (max-width:400px){
-    h1{font-size:27px}
-    col.c-act{width:44px}
-    .dl{font-size:0;padding:6px 0;text-align:center;display:block}
-    .dl::after{content:'↓';font-size:15px;letter-spacing:0}
-  }
-</style>
-<script>
-  // Apply saved theme before first paint to avoid a flash.
-  try{var t=localStorage.getItem('xarchive-theme');
-    if(t==='dark'||t==='light')document.documentElement.dataset.theme=t;}catch(e){}
-</script>
+<link rel="stylesheet" href="/style.css">
+<script src="/theme-init.js"></script>
 </head>
 <body>
 <div class="wrap">
@@ -142,7 +33,7 @@
   <p class="lede">Browse folders, inspect file details, and download what you need.</p>
   <div class="bar">
     <nav class="crumbs" id="crumbs" aria-label="Breadcrumb"></nav>
-    <input id="q" type="search" placeholder="Filter this folder…" aria-label="Filter this folder">
+    <input id="q" type="search" placeholder="Filter… (Enter = search all)" aria-label="Filter this folder">
   </div>
   <table>
     <colgroup><col class="c-type"><col><col class="c-mod hideS"><col class="c-size"><col class="c-act"></colgroup>
@@ -164,7 +55,7 @@
 <script>
 (function(){
   var stack=[{id:'',name:'Root'}], items=[], renderSeq=0, truncated=false;
-  var sortKey=null, sortDir=1;
+  var sortKey=null, sortDir=1, statusCache={}, searchMode=false;
   // Deep-link: folder stack lives in the URL hash so refresh/share/back work.
   function stackToHash(){
     return '#'+stack.slice(1).map(function(c){
@@ -209,34 +100,41 @@
   // Lazily ask the Worker whether Google has blocked each visible file
   // (malware/spam). Results are KV-cached server-side; here we just cap the
   // fan-out so huge folders do not fire thousands of requests at once.
+  function markBlocked(job, reason){
+    if(job.nameCell.querySelector('.badge'))return;
+    var badge=document.createElement('span');
+    badge.className='badge';
+    badge.textContent='⚠ Blocked by Google';
+    badge.title=reason==='blocked'?'This file cannot be downloaded.':reason;
+    // Desktop: badge right after the name, left of the date column.
+    // Mobile: under the name, where there is room for it.
+    if(window.matchMedia&&window.matchMedia('(max-width:640px)').matches){
+      job.nameCell.appendChild(badge);
+    }else{
+      badge.classList.add('badge-side');
+      job.nameCell.style.display='flex';
+      job.nameCell.style.alignItems='center';
+      job.nameCell.style.gap='10px';
+      job.nameCell.appendChild(badge);
+    }
+    if(job.link){job.link.remove();}
+  }
   function checkStatuses(jobs, seq){
     var MAX_CHECKS=200, CONCURRENCY=8, idx=0;
     jobs=jobs.slice(0,MAX_CHECKS);
     function next(){
       if(seq!==renderSeq||idx>=jobs.length) return;
       var job=jobs[idx++];
+      if(statusCache[job.id]!==undefined){
+        if(statusCache[job.id])markBlocked(job,statusCache[job.id]);
+        next();return;
+      }
       fetch('/api/files/'+encodeURIComponent(job.id)+'/status')
         .then(function(r){return r.ok?r.json():null;})
         .then(function(d){
-          if(d&&d.blocked&&seq===renderSeq){
-            var badge=document.createElement('span');
-            badge.className='badge';
-            badge.textContent='⚠ Blocked by Google';
-            badge.title=d.reason||'This file cannot be downloaded.';
-            // Desktop: badge sits right after the name, just left of the
-            // date column; the name truncates to make room. Mobile: under
-            // the name, where there is room for it.
-            if(window.matchMedia&&window.matchMedia('(max-width:640px)').matches){
-              job.nameCell.appendChild(badge);
-            }else{
-              badge.classList.add('badge-side');
-              job.nameCell.style.display='flex';
-              job.nameCell.style.alignItems='center';
-              job.nameCell.style.gap='10px';
-              job.nameCell.appendChild(badge);
-            }
-            if(job.link){job.link.remove();}
-          }
+          if(!d)return;
+          statusCache[job.id]=d.blocked?(d.reason||'blocked'):false;
+          if(d.blocked&&seq===renderSeq)markBlocked(job,statusCache[job.id]);
         })
         .catch(function(){})
         .then(next);
@@ -304,7 +202,7 @@
   }
   function render(){
     var seq=++renderSeq;
-    var needle=q.value.trim().toLowerCase();
+    var needle=searchMode?'':q.value.trim().toLowerCase();
     rows.textContent='';
     var shown=items.filter(function(it){return !needle||it.name.toLowerCase().indexOf(needle)>=0;});
     if(sortKey){
@@ -328,7 +226,11 @@
       var n=document.createElement('td');n.className='name';
       if(it.is_folder){var b=document.createElement('button');b.className='nm';
         b.textContent=it.name+'/';b.title=it.name;
-        b.onclick=function(){stack.push({id:it.id,name:it.name});q.value='';navigate();};
+        b.onclick=function(){
+          if(searchMode){stack=[{id:'',name:'Root'},{id:it.id,name:it.name}];searchMode=false;}
+          else stack.push({id:it.id,name:it.name});
+          q.value='';navigate();
+        };
         n.appendChild(b);}
       else{var sp=document.createElement('span');sp.className='nm';
         sp.textContent=it.name;sp.title=it.name;
@@ -389,8 +291,18 @@
       .then(function(r){if(!r.ok)throw new Error(r.status);return r.json();})
       .then(function(d){items=d.items||[];truncated=!!d.truncated;render();
         if(d.truncated)state.textContent='Listing truncated — showing the first '+items.length+' items.';})
-      .catch(function(){items=[];rows.textContent='';
-        state.textContent='The archive could not be read right now. Please try again later.';});
+      .catch(function(){
+        if(stack.length>1){
+          // Stale/invalid deep-link: fall back to Root instead of a dead end.
+          stack=[{id:'',name:'Root'}];
+          history.replaceState(null,'',location.pathname);
+          load();
+          state.textContent='That folder could not be opened, showing Root instead.';
+          return;
+        }
+        items=[];rows.textContent='';
+        state.textContent='The archive could not be read right now. Please try again later.';
+      });
   }
   var toastTimer=null;
   function showToast(msg){
@@ -399,19 +311,61 @@
     clearTimeout(toastTimer);
     toastTimer=setTimeout(function(){toast.classList.remove('show');},2000);
   }
-  q.addEventListener('input',render);
+  var filterTimer=null;
+  q.addEventListener('input',function(){
+    clearTimeout(filterTimer);
+    filterTimer=setTimeout(function(){searchMode=false;render();},180);
+  });
+  q.addEventListener('keydown',function(e){
+    if(e.key!=='Enter')return;
+    var needle=q.value.trim();
+    if(needle.length<2)return;
+    e.preventDefault();
+    state.textContent='Searching all folders…';
+    fetch('/api/search?q='+encodeURIComponent(needle))
+      .then(function(r){if(!r.ok)throw new Error(r.status);return r.json();})
+      .then(function(d){
+        searchMode=true;items=d.items||[];truncated=!!d.truncated;
+        crumbs.textContent='';
+        var b=document.createElement('button');b.textContent='Root';
+        b.onclick=function(){stack=[{id:'',name:'Root'}];q.value='';searchMode=false;navigate();};
+        crumbs.appendChild(b);
+        var sep=document.createElement('span');sep.textContent='/';crumbs.appendChild(sep);
+        var label=document.createElement('span');
+        label.textContent='Search: '+needle;crumbs.appendChild(label);
+        render();
+        state.textContent=items.length?'':'No matches in any folder.';
+      })
+      .catch(function(){state.textContent='Search failed. Please try again later.';});
+  });
   document.querySelectorAll('th.sortable').forEach(function(th){
-    th.onclick=function(){
+    th.tabIndex=0;th.setAttribute('role','button');
+    th.title='Sort by '+th.textContent;
+    var toggle=function(){
       if(sortKey===th.dataset.sort)sortDir=-sortDir;
       else{sortKey=th.dataset.sort;sortDir=1;}
+      document.querySelectorAll('th.sortable').forEach(function(o){
+        o.removeAttribute('aria-sort');
+      });
+      th.setAttribute('aria-sort',sortDir>0?'ascending':'descending');
       render();
+    };
+    th.onclick=toggle;
+    th.onkeydown=function(e){
+      if(e.key==='Enter'||e.key===' '){e.preventDefault();toggle();}
     };
   });
   // In-page preview for image/video/audio via inline download.
   var preview=document.getElementById('preview'),
       previewBody=document.getElementById('previewBody'),
       previewName=document.getElementById('previewName');
+  var lastFocus=null;
   function openPreview(it){
+    if(statusCache[it.id]){
+      showToast('Blocked by Google — cannot preview');
+      return;
+    }
+    lastFocus=document.activeElement;
     var mime=(it.mime_type||'').toLowerCase();
     var src='/api/download/'+encodeURIComponent(it.id)+'?inline=1';
     previewName.textContent=it.name;previewName.title=it.name;
@@ -420,10 +374,21 @@
     if(mime.indexOf('image/')===0){el=document.createElement('img');el.alt=it.name;}
     else if(mime.indexOf('video/')===0){el=document.createElement('video');el.controls=true;el.autoplay=true;}
     else{el=document.createElement('audio');el.controls=true;el.autoplay=true;}
+    el.onerror=function(){
+      previewBody.textContent='';
+      var msg=document.createElement('div');
+      msg.style.color='#ece5d3';msg.style.fontFamily="'Ubuntu',system-ui,sans-serif";
+      msg.textContent='This format cannot be previewed in the browser. Please download the file instead.';
+      previewBody.appendChild(msg);
+    };
     el.src=src;previewBody.appendChild(el);
     preview.classList.add('open');
+    document.getElementById('previewClose').focus();
   }
-  function closePreview(){preview.classList.remove('open');previewBody.textContent='';}
+  function closePreview(){
+    preview.classList.remove('open');previewBody.textContent='';
+    if(lastFocus&&lastFocus.focus)lastFocus.focus();
+  }
   document.getElementById('previewClose').onclick=closePreview;
   preview.addEventListener('click',function(e){if(e.target===preview)closePreview();});
   document.addEventListener('keydown',function(e){
@@ -438,6 +403,13 @@
     return window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches;
   }
   themeToggle.checked=isDark();
+  if(window.matchMedia){
+    var mq=window.matchMedia('(prefers-color-scheme: dark)');
+    var onScheme=function(){
+      if(!document.documentElement.dataset.theme)themeToggle.checked=mq.matches;
+    };
+    if(mq.addEventListener)mq.addEventListener('change',onScheme);
+  }
   themeToggle.addEventListener('change',function(){
     var mode=themeToggle.checked?'dark':'light';
     document.documentElement.dataset.theme=mode;

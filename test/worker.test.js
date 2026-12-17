@@ -98,7 +98,9 @@ test("non-API paths delegate to Workers Assets; index.html is the viewer UI", as
   assert.match(html, /\/api\/files/);
   assert.match(html, /\/status/);
   assert.match(html, /Blocked by Google/);
-  assert.match(html, /prefers-color-scheme:dark/);
+  assert.match(html, /\/style\.css/);
+  const css = await readFile(new URL("../public/style.css", import.meta.url), "utf8");
+  assert.match(css, /prefers-color-scheme:dark/);
   for (const secret of ["cid", "csecret", "rtoken", "rootfolder"]) {
     assert.ok(!html.includes(secret), secret);
   }
@@ -482,4 +484,55 @@ test("html shell gets security headers and CSP", async () => {
   const res = await worker.fetch(req("/"), assetsEnv);
   assert.equal(res.headers.get("x-frame-options"), "DENY");
   assert.match(res.headers.get("content-security-policy"), /frame-ancestors 'none'/);
+});
+
+test("global search returns only items under the root", async () => {
+  const files = {
+    ...statusFiles,
+    hit1: {
+      id: "hit1", name: "report-final.pdf", mimeType: "application/pdf",
+      parents: ["rootfolder"], size: "10",
+    },
+  };
+  const g = mockGoogle({
+    files,
+    children: {
+      search: [
+        { id: "hit1", name: "report-final.pdf", mimeType: "application/pdf", size: "10", parents: ["rootfolder"] },
+        { id: "outside1", name: "report-secret.bin", mimeType: "application/octet-stream", parents: ["elsewhere"] },
+      ],
+    },
+  });
+  // mockGoogle list route keys children by folder id in q; search q differs,
+  // so intercept: our mock extracts first quoted id -> "report" won't match.
+  // Instead verify via direct handler behaviour below with custom fetch.
+  g.restore();
+  const orig = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = new URL(String(url));
+    if (u.hostname === "oauth2.googleapis.com") {
+      return Response.json({ access_token: "atoken", expires_in: 3600 });
+    }
+    if (u.pathname === "/drive/v3/files") {
+      return Response.json({ files: [
+        { id: "hit1", name: "report-final.pdf", mimeType: "application/pdf", size: "10", parents: ["rootfolder"] },
+        { id: "outside1", name: "report-secret.bin", mimeType: "application/octet-stream", parents: ["elsewhere"] },
+      ] });
+    }
+    const id = decodeURIComponent(u.pathname.split("/").pop());
+    const meta = files[id];
+    if (!meta) return new Response("not found", { status: 404 });
+    return Response.json(meta);
+  };
+  __test.resetCaches();
+  try {
+    const res = await worker.fetch(req("/api/search?q=report"), env);
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.deepEqual(data.items.map((i) => i.id), ["hit1"]);
+    assert.equal((await worker.fetch(req("/api/search?q=x"), env)).status, 400);
+  } finally {
+    globalThis.fetch = orig;
+    __test.resetCaches();
+  }
 });
