@@ -37,8 +37,8 @@
   .crumbs span{color:var(--muted);margin:0 6px}
   #q{background:var(--card);border:1px solid var(--line);color:var(--ink);border-radius:999px;padding:8px 16px;font:14px ui-monospace,Menlo,monospace;min-width:200px}
   table{width:100%;border-collapse:collapse;margin-top:8px;table-layout:fixed}
-  col.c-type{width:54px}col.c-mod{width:112px}col.c-size{width:76px}col.c-act{width:108px}
-  th{font:11px ui-monospace,Menlo,monospace;letter-spacing:.2em;text-transform:uppercase;color:var(--muted);text-align:left;padding:14px 8px 8px}
+  col.c-type{width:54px}col.c-mod{width:112px}col.c-size{width:76px}col.c-act{width:164px}
+  th{font:11px ui-monospace,Menlo,monospace;letter-spacing:.14em;white-space:nowrap;text-transform:uppercase;color:var(--muted);text-align:left;padding:14px 8px 8px}
   td{padding:11px 8px;border-top:1px solid var(--line);vertical-align:top;min-width:0}
   .name{font-family:'Ubuntu',system-ui,sans-serif}
   /* Long names truncate with … to fit the screen; tap a file name (or
@@ -52,6 +52,7 @@
   .dl{font:12px ui-monospace,Menlo,monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:5px 12px;white-space:nowrap}
   .dl:hover{border-color:var(--accent)}
   .badge{display:inline-block;font:11px ui-monospace,Menlo,monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--warn);background:var(--warnbg);border:1px solid var(--warn);border-radius:999px;padding:2px 9px;margin-top:5px;white-space:nowrap}
+  .badge-side{margin-top:0;font-size:10px;padding:3px 8px}
   .state{padding:40px 8px;color:var(--muted);font-style:italic}
   .foot{position:fixed;right:14px;bottom:12px;font:11px ui-monospace,Menlo,monospace;letter-spacing:.22em;text-transform:uppercase;color:var(--muted);background:var(--card);border:1px solid var(--line);border-radius:999px;padding:5px 12px;opacity:.85}
   @media (max-width:640px){
@@ -146,7 +147,15 @@
             badge.className='badge';
             badge.textContent='⚠ Blocked by Google';
             badge.title=d.reason||'This file cannot be downloaded.';
-            job.nameCell.appendChild(badge);
+            // Desktop: badge sits on the right, in place of the download
+            // button, so long names still truncate on one line. Mobile:
+            // under the name, where there is room for it.
+            if(window.matchMedia&&window.matchMedia('(max-width:640px)').matches){
+              job.nameCell.appendChild(badge);
+            }else{
+              badge.classList.add('badge-side');
+              job.actCell.appendChild(badge);
+            }
             if(job.link){job.link.remove();}
           }
         })
@@ -214,7 +223,7 @@
         link.textContent='Download';
         link.href='/api/download/'+encodeURIComponent(it.id);
         a.appendChild(link);
-        jobs.push({id:it.id,nameCell:n,link:link});}
+        jobs.push({id:it.id,nameCell:n,actCell:a,link:link});}
       tr.append(t,n,m,s,a);rows.appendChild(tr);
     });
     state.textContent=shown.length?'':(items.length?'Nothing matches the filter.':'This folder is empty.');
