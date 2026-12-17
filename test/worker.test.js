@@ -900,3 +900,8 @@ test('frontend: helpers used by render are defined', async () => {
   assert.match(app, /moreBtn=document\.getElementById\('moreBtn'\)/);
   assert.match(app, /function runSearch\(/);
 });
+
+test('frontend: show-more button stays hidden below the threshold', async () => {
+  const css = await readFile(new URL('../public/style.css', import.meta.url), 'utf8');
+  assert.match(css, /\.more-btn\[hidden\]\{display:none\}/);
+});
