@@ -432,12 +432,13 @@
     if(next<0||next>=previewItems.length)return;
     openPreview(previewItems[next]);
   }
-  document.getElementById('previewPrev').onclick=function(){stepPreview(-1);};
-  document.getElementById('previewNext').onclick=function(){stepPreview(1);};
+  var pvPrev=document.getElementById('previewPrev'),pvNext=document.getElementById('previewNext');
+  if(pvPrev)pvPrev.onclick=function(){stepPreview(-1);};
+  if(pvNext)pvNext.onclick=function(){stepPreview(1);};
   function openPreview(it){
     previewIndex=previewItems.indexOf(it);
-    document.getElementById('previewPrev').disabled=previewIndex<=0;
-    document.getElementById('previewNext').disabled=
+    if(pvPrev)pvPrev.disabled=previewIndex<=0;
+    if(pvNext)pvNext.disabled=
       previewIndex<0||previewIndex>=previewItems.length-1;
     if(statusCache[it.id]){
       showToast('Blocked by Google — cannot preview');
