@@ -522,15 +522,23 @@ async function folderCode(cfg, id) {
     new TextEncoder().encode("xarchive-folder-code:" + cfg.refreshToken + ":" + id));
   return b64url(new Uint8Array(digest)).slice(0, 10);
 }
+const codeKnown = new Set(); // ids whose KV mapping this isolate verified
 async function ensureFolderCode(env, cfg, id) {
   const kv = env.STATUS_CACHE || null;
-  if (!kv) return null;
+  if (!kv || !id) return null;
   try {
     const code = await folderCode(cfg, id);
+    if (codeKnown.has(id)) return code;
     const existing = await kv.get("link:" + code);
-    if (existing === id) return code;
-    if (existing) return null; // 60-bit collision: fall back to long hash
+    if (existing === id) {
+      if (codeKnown.size > 10000) codeKnown.clear();
+      codeKnown.add(id);
+      return code;
+    }
+    if (existing) return null; // 60-bit collision: fall back to long token
     await kv.put("link:" + code, id);
+    if (codeKnown.size > 10000) codeKnown.clear();
+    codeKnown.add(id);
     return code;
   } catch {
     return null;
@@ -550,6 +558,10 @@ async function resolveFolderParam(env, cfg, raw) {
   if (!raw) return cfg.rootId;
   if (raw.startsWith("f.")) return resolveFolderCode(env, raw.slice(2));
   return detokenizeId(cfg, raw);
+}
+async function resolveIdParam(env, cfg, raw) {
+  if (raw && raw.startsWith("f.")) return resolveFolderCode(env, raw.slice(2));
+  return detokenizeId(cfg, raw || "");
 }
 
 // Normalize one Drive entry for listing/search responses. Shortcuts report
@@ -574,8 +586,10 @@ async function normalizeItem(env, cfg, f) {
   const isFolder = mime === FOLDER_MIME;
   return {
     id: await tokenizeId(cfg, String(f.id ?? "")),
-    // Fixed-length deep-link code for folders (null without KV).
-    code: isFolder ? await ensureFolderCode(env, cfg, String(f.id ?? "")) : null,
+    // Fixed-length stable code: folder deep-links and /d/<code> downloads
+    // (null without KV). Deterministic per Drive id, mapped in KV, so a
+    // saved link keeps working across visits and deploys.
+    code: await ensureFolderCode(env, cfg, String(f.id ?? "")),
     name: String(f.name ?? ""),
     mime_type: mime,
     is_folder: isFolder,
@@ -655,7 +669,7 @@ function rateLimited(request, path) {
   // Generous per-IP ceilings: download managers open many parallel Range
   // connections, video preview seeks a lot, and friends may share one NAT.
   // Search stays tighter because each query fans out to many Drive calls.
-  const kind = path.startsWith("/api/download") ? "dl"
+  const kind = path.startsWith("/api/download") || path.startsWith("/d/") ? "dl"
     : path === "/api/status" || path.endsWith("/status") ? "st"
     : path === "/api/search" ? "search" : "api";
   const limit = { dl: 600, st: 600, search: 60, api: 240 }[kind];
@@ -955,6 +969,7 @@ export const __test = {
     ancestryCache.clear();
     metaCache.clear();
     statusMemCache.clear();
+    codeKnown.clear();
     rateBuckets.clear();
   },
 };
@@ -969,7 +984,7 @@ export default {
     // served by Workers Assets. With run_worker_first set in wrangler.toml
     // those paths normally never reach this code; delegating here keeps
     // local dev and tests working the same way.
-    if (!path.startsWith("/api/") && path !== "/healthz") {
+    if (!path.startsWith("/api/") && path !== "/healthz" && !/^\/d\/[A-Za-z0-9_-]{10}$/.test(path)) {
       if (!env.ASSETS) return json({ error: "frontend assets are not configured" }, 503);
       const assetRes = await env.ASSETS.fetch(request);
       const type = assetRes.headers.get("content-type") || "";
@@ -1022,10 +1037,13 @@ export default {
     // the file inline for in-page preview instead of as an attachment.
     const inline = url.searchParams.get("inline") === "1";
     m = path.match(/^\/api\/download\/([^/]+)$/);
-    if (m) return downloadFile(request, env, cfg, await detokenizeId(cfg, safeId(m[1])), inline);
+    if (m) return downloadFile(request, env, cfg, await resolveIdParam(env, cfg, safeId(m[1])), inline);
     if (path === "/api/download") {
-      return downloadFile(request, env, cfg, await detokenizeId(cfg, url.searchParams.get("id") || ""), inline);
+      return downloadFile(request, env, cfg, await resolveIdParam(env, cfg, url.searchParams.get("id") || ""), inline);
     }
+    // Short stable download link: /d/<10-char code>
+    m = path.match(/^\/d\/([A-Za-z0-9_-]{10})$/);
+    if (m) return downloadFile(request, env, cfg, await resolveFolderCode(env, m[1]), inline);
 
     return json({ error: "not found" }, 404);
   },

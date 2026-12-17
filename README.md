@@ -22,6 +22,8 @@ Visitors browse folders and download files without login. No upload, no delete, 
   result's folder path and a working breadcrumb
 - Preview images, video, audio, PDF, and plain text (512 KiB cap) in an
   overlay; copy-link button per file and per folder
+- Stable short download links (`/d/<10-char code>`, same code every visit,
+  safe to bookmark/save) via the copy-link button
 - File details dialog (info button): type, exact size, modified time,
   folder path, and MD5 checksum with copy button for verifying downloads
 - Blocked-file check: files Google flags as malware/spam get a

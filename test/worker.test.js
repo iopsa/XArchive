@@ -808,3 +808,26 @@ test("folders get fixed 10-char codes; f.<code> lists with breadcrumb", async ()
       req("/api/files?folder_id=f.AAAAAAAAAA"), kvEnv)).status, 400);
   } finally { g.restore(); }
 });
+
+test("files get stable 10-char /d/<code> download links", async () => {
+  const kv = mockKV();
+  const kvEnv = { ...env, STATUS_CACHE: kv };
+  const g = mockGoogle({
+    files: statusFiles,
+    children: { rootfolder: [{ id: "clean1", name: "ok.zip", mimeType: "application/zip", size: "3" }] },
+    media: { clean1: "zip" },
+  });
+  try {
+    const list1 = await (await worker.fetch(req("/api/files"), kvEnv)).json();
+    const code = list1.items[0].code;
+    assert.match(code, /^[A-Za-z0-9_-]{10}$/);
+    const list2 = await (await worker.fetch(req("/api/files"), kvEnv)).json();
+    assert.equal(list2.items[0].code, code); // never changes between visits
+    const dl = await worker.fetch(req("/d/" + code), kvEnv);
+    assert.equal(dl.status, 200);
+    assert.equal(await dl.text(), "zip");
+    assert.match(dl.headers.get("content-disposition"), /filename="ok\.zip"/);
+    // Unknown code does not fall through to the frontend.
+    assert.equal((await worker.fetch(req("/d/AAAAAAAAAA"), kvEnv)).status, 400);
+  } finally { g.restore(); }
+});

@@ -292,7 +292,9 @@
         cp.title='Copy download link';cp.setAttribute('aria-label','Copy download link for '+it.name);
         cp.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5"/><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7L12.5 18.5"/></svg>';
         cp.onclick=function(){
-          copyText(location.origin+'/api/download/'+encodeURIComponent(it.id));
+          copyText(it.code
+            ? location.origin+'/d/'+it.code
+            : location.origin+'/api/download/'+encodeURIComponent(it.id));
         };
         act.appendChild(cp);
         var info=document.createElement('button');info.className='icon-btn';
@@ -549,7 +551,9 @@
     }
     var cl=document.createElement('button');cl.textContent='Copy download link';
     cl.onclick=function(){
-      copyText(location.origin+'/api/download/'+encodeURIComponent(it.id));
+      copyText(it.code
+        ? location.origin+'/d/'+it.code
+        : location.origin+'/api/download/'+encodeURIComponent(it.id));
     };
     actions.appendChild(cl);
     var dn=document.createElement('button');dn.textContent='Download';
