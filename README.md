@@ -12,12 +12,19 @@ Visitors browse folders and download files without login. No upload, no delete, 
 
 - Browse + download one Drive folder tree, confined to `ROOT_FOLDER_ID`
   (ancestry-checked; anything outside is rejected)
+- Deep-link folders: the URL follows the folder, refresh and the Back
+  button keep your place, folder links can be shared
+- Sort by name / last modified / size (click a column header), filter the
+  current folder (`/` focuses the filter), folder summary line
+- Preview images, video, and audio in an overlay; copy-link button per file
 - Blocked-file check: files Google flags as malware/spam get a
   "⚠ Blocked by Google" badge and cannot be downloaded
   (`GET /api/files/:id/status`, cached in KV `STATUS_CACHE`)
-- Frontend in `public/` via Workers Assets, automatic light/dark theme
+- Frontend in `public/` via Workers Assets, light/dark theme toggle
+  (remembered), favicon + Open Graph tags
+- Folder listings cached 60 s at the Cloudflare edge
 - API: `GET /api/health`, `GET /api/files?folder_id=`,
-  `GET /api/files/:id/status`, `GET /api/download/:id` (Range/resume)
+  `GET /api/files/:id/status`, `GET /api/download/:id` (Range/resume, HEAD)
 
 ## Configuration
 
