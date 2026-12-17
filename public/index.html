@@ -53,7 +53,7 @@
   .dl:hover{border-color:var(--accent)}
   .badge{display:inline-block;font:11px ui-monospace,Menlo,monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--warn);background:var(--warnbg);border:1px solid var(--warn);border-radius:999px;padding:2px 9px;margin-top:5px;white-space:nowrap}
   .state{padding:40px 8px;color:var(--muted);font-style:italic}
-  .foot{margin-top:44px;font:12px ui-monospace,Menlo,monospace;letter-spacing:.25em;color:var(--muted);text-transform:uppercase}
+  .foot{position:fixed;right:14px;bottom:12px;font:11px ui-monospace,Menlo,monospace;letter-spacing:.22em;text-transform:uppercase;color:var(--muted);background:var(--card);border:1px solid var(--line);border-radius:999px;padding:5px 12px;opacity:.85}
   @media (max-width:640px){
     body{font-size:15px}
     .wrap{padding:30px 14px 56px}
@@ -109,7 +109,7 @@
     <tbody id="rows"></tbody>
   </table>
   <div class="state" id="state">Reading archive index…</div>
-  <div class="foot"><span id="footTitle">Xinu Archive</span> · Read only</div>
+  <div class="foot" id="footTitle">Xinu Archive</div>
 </div>
 <script>
 (function(){
