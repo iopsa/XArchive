@@ -136,3 +136,11 @@
 .thumb{width:26px;height:26px;object-fit:cover;border-radius:5px;display:block}
 @media (min-width:1024px){.thumb{width:30px;height:30px}}
 .more-btn[hidden]{display:none}
+/* Download button precision: exact height match with icon buttons,
+   text/arrow optically centered at every breakpoint. */
+.dl{justify-content:center;line-height:1;padding-top:0;padding-bottom:0;text-indent:.12em}
+.icon-btn svg{display:block}
+@media (max-width:400px){
+  .dl{display:inline-flex;width:36px;height:24px;padding:0;text-indent:0}
+  .dl::after{content:'↓';font-size:15px;line-height:1;letter-spacing:0;display:block}
+}

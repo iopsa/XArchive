@@ -905,3 +905,9 @@ test('frontend: show-more button stays hidden below the threshold', async () => 
   const css = await readFile(new URL('../public/style.css', import.meta.url), 'utf8');
   assert.match(css, /\.more-btn\[hidden\]\{display:none\}/);
 });
+
+test('frontend: download button centering rules present', async () => {
+  const css = await readFile(new URL('../public/style.css', import.meta.url), 'utf8');
+  assert.match(css, /\.dl\{justify-content:center;line-height:1/);
+  assert.match(css, /@media \(max-width:400px\)\{\s*\.dl\{display:inline-flex;width:36px;height:24px;padding:0/);
+});
