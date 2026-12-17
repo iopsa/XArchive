@@ -80,6 +80,8 @@
   .preview img,.preview video{max-width:100%;max-height:78vh;border-radius:10px;background:#000}
   .preview audio{width:min(560px,90vw)}
   .preview .close{background:none;border:1px solid #555;border-radius:999px;color:#ece5d3;width:34px;height:34px;cursor:pointer;font-size:16px;flex:none}
+  .toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,16px);background:var(--ink);color:var(--bg);font-family:'Ubuntu',system-ui,sans-serif;font-size:14px;padding:10px 20px;border-radius:999px;opacity:0;pointer-events:none;transition:opacity .25s,transform .25s;z-index:60;box-shadow:0 6px 24px rgba(0,0,0,.25)}
+  .toast.show{opacity:1;transform:translate(-50%,0)}
   .state{padding:40px 8px;color:var(--muted);font-style:italic}
   .summary{padding:14px 8px 0;font:12.5px ui-monospace,Menlo,monospace;letter-spacing:.08em;color:var(--muted)}
   .foot{position:fixed;right:14px;bottom:12px;font:11px ui-monospace,Menlo,monospace;letter-spacing:.22em;text-transform:uppercase;color:var(--muted);background:var(--card);border:1px solid var(--line);border-radius:999px;padding:5px 12px;opacity:.85}
@@ -150,6 +152,7 @@
   <div class="summary" id="summary" aria-live="polite"></div>
   <div class="state" id="state" aria-live="polite">Reading archive index…</div>
   <div class="foot" id="footTitle">Xinu Archive</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="preview" id="preview" role="dialog" aria-modal="true" aria-label="File preview">
   <div class="box">
     <div class="bar2"><span class="nm" id="previewName"></span>
@@ -350,7 +353,7 @@
         cp.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5"/><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7L12.5 18.5"/></svg>';
         cp.onclick=function(){
           var url=location.origin+'/api/download/'+encodeURIComponent(it.id);
-          var done=function(){cp.title='Copied';setTimeout(function(){cp.title='Copy download link';},1500);};
+          var done=function(){showToast('Link copied');};
           if(navigator.clipboard&&navigator.clipboard.writeText)
             navigator.clipboard.writeText(url).then(done).catch(function(){});
         };
@@ -388,6 +391,13 @@
         if(d.truncated)state.textContent='Listing truncated — showing the first '+items.length+' items.';})
       .catch(function(){items=[];rows.textContent='';
         state.textContent='The archive could not be read right now. Please try again later.';});
+  }
+  var toastTimer=null;
+  function showToast(msg){
+    var toast=document.getElementById('toast');
+    toast.textContent=msg;toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer=setTimeout(function(){toast.classList.remove('show');},2000);
   }
   q.addEventListener('input',render);
   document.querySelectorAll('th.sortable').forEach(function(th){
