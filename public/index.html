@@ -10,10 +10,19 @@
   @font-face{font-family:'Ubuntu';src:url('/fonts/ubuntu-400.woff2') format('woff2');font-weight:400;font-style:normal;font-display:swap}
   @font-face{font-family:'Ubuntu';src:url('/fonts/ubuntu-500.woff2') format('woff2');font-weight:500;font-style:normal;font-display:swap}
   :root{--bg:#f4f1ea;--ink:#1d1a15;--muted:#7a7263;--line:#d8d0bf;--accent:#8a5a2b;--card:#fbf9f4;--warn:#a33b2e;--warnbg:#f7e3de}
-  @media (prefers-color-scheme:dark){:root{--bg:#16140f;--ink:#ece5d3;--muted:#9a917c;--line:#37321f;--accent:#d29a55;--card:#1e1b14;--warn:#e08a7a;--warnbg:#3a201b}}
+  @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#16140f;--ink:#ece5d3;--muted:#9a917c;--line:#37321f;--accent:#d29a55;--card:#1e1b14;--warn:#e08a7a;--warnbg:#3a201b}}
+  :root[data-theme="dark"]{--bg:#16140f;--ink:#ece5d3;--muted:#9a917c;--line:#37321f;--accent:#d29a55;--card:#1e1b14;--warn:#e08a7a;--warnbg:#3a201b}
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Georgia,'Times New Roman',serif}
   .wrap{max-width:920px;margin:0 auto;padding:48px 20px 80px}
+  .toprow{display:flex;align-items:center;justify-content:space-between;gap:12px}
+  /* Light/dark slider switch */
+  .theme-switch{display:inline-flex;align-items:center;gap:8px;cursor:pointer;user-select:none;font:11px ui-monospace,Menlo,monospace;letter-spacing:.15em;text-transform:uppercase;color:var(--muted)}
+  .theme-switch input{position:absolute;opacity:0;width:0;height:0}
+  .theme-switch .track{width:46px;height:24px;border:1px solid var(--line);border-radius:999px;background:var(--card);position:relative;transition:background .2s;flex:none}
+  .theme-switch .thumb{position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:var(--accent);transition:left .2s}
+  .theme-switch input:checked + .track .thumb{left:24px}
+  .theme-switch input:focus-visible + .track{outline:2px solid var(--accent);outline-offset:2px}
   .kicker{font:12px/1 ui-monospace,Menlo,monospace;letter-spacing:.35em;color:var(--muted);text-transform:uppercase}
   h1{font-size:44px;font-weight:400;margin:14px 0 6px}
   h1 em{color:var(--accent)}
@@ -65,10 +74,23 @@
     .dl::after{content:'↓';font-size:15px;letter-spacing:0}
   }
 </style>
+<script>
+  // Apply saved theme before first paint to avoid a flash.
+  try{var t=localStorage.getItem('xarchive-theme');
+    if(t==='dark'||t==='light')document.documentElement.dataset.theme=t;}catch(e){}
+</script>
 </head>
 <body>
 <div class="wrap">
-  <div class="kicker">蔵 · File Dossier</div>
+  <div class="toprow">
+    <div class="kicker">蔵 · File Dossier</div>
+    <label class="theme-switch" title="Toggle dark mode">
+      <span>Light</span>
+      <input type="checkbox" id="themeToggle" aria-label="Dark mode">
+      <span class="track"><span class="thumb"></span></span>
+      <span>Dark</span>
+    </label>
+  </div>
   <h1>A quiet place<br>for <em>everything.</em></h1>
   <p class="lede">Browse folders, inspect file details, and download what you need.</p>
   <div class="bar">
@@ -203,6 +225,19 @@
         state.textContent='The archive could not be read right now. Please try again later.';});
   }
   q.addEventListener('input',render);
+  // Theme slider: default follows the system, choice is remembered.
+  var themeToggle=document.getElementById('themeToggle');
+  function isDark(){
+    var t=document.documentElement.dataset.theme;
+    if(t)return t==='dark';
+    return window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches;
+  }
+  themeToggle.checked=isDark();
+  themeToggle.addEventListener('change',function(){
+    var mode=themeToggle.checked?'dark':'light';
+    document.documentElement.dataset.theme=mode;
+    try{localStorage.setItem('xarchive-theme',mode);}catch(e){}
+  });
   fetch('/api/health').then(function(r){return r.json();}).then(function(d){
     if(d&&d.title){document.title=d.title;
       document.getElementById('footTitle').textContent=d.title;}
