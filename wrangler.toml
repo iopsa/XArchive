@@ -11,10 +11,14 @@ workers_dev = true
 # ]
 
 [vars]
-# XArchive origin base URL (no trailing slash). The origin must only be
-# reachable with the viewer token; do not point this at the public panel
-# domain if that would expose admin routes — use a dedicated origin host.
-ORIGIN_URL = "https://origin.example.com"
+# Google Drive folder id that is the public archive root. Open the folder in
+# Drive; the id is the last part of the URL (.../folders/<ROOT_FOLDER_ID>).
+ROOT_FOLDER_ID = "REPLACE_WITH_ROOT_FOLDER_ID"
 
-# VIEWER_TOKEN is a secret, never a var:
-#   npx wrangler secret put VIEWER_TOKEN
+# Optional page title.
+SITE_TITLE = "Xinu Archive"
+
+# Google OAuth credentials are secrets, never vars:
+#   npx wrangler secret put GOOGLE_CLIENT_ID
+#   npx wrangler secret put GOOGLE_CLIENT_SECRET
+#   npx wrangler secret put GOOGLE_REFRESH_TOKEN

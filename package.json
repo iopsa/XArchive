@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Public read-only viewer for XArchive, as a Cloudflare Worker",
+  "description": "Standalone public read-only Google Drive viewer, as a Cloudflare Worker",
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
