@@ -167,7 +167,7 @@ test("list root: token exchange + Drive query, items normalized, token cached", 
     assert.match(data.items[0].id, /^t\.[A-Za-z0-9_-]+$/); // opaque token
     assert.deepEqual({ ...data.items[0], id: "sub1" }, {
       id: "sub1", name: "Docs", mime_type: FOLDER, is_folder: true,
-      is_native: false, size: 0, modified_time: "2026-01-01T00:00:00Z", md5: null,
+      is_native: false, size: 0, modified_time: "2026-01-01T00:00:00Z", md5: null, code: null,
     });
     // Tokens are deterministic: same folder, same token every listing.
     const again = await (await worker.fetch(req("/api/list"), env)).json();
@@ -767,5 +767,44 @@ test("listing carries MD5; text and PDF preview inline, HTML never does", async 
     assert.match(txt.headers.get("content-security-policy"), /sandbox/);
     const pdf = await worker.fetch(req("/api/download/pdf1?inline=1"), env);
     assert.match(pdf.headers.get("content-disposition"), /^inline;/);
+  } finally { g.restore(); }
+});
+
+test("folders get fixed 10-char codes; f.<code> lists with breadcrumb", async () => {
+  const kv = mockKV();
+  const kvEnv = { ...env, STATUS_CACHE: kv };
+  const files = {
+    sub1: { id: "sub1", name: "Programs", mimeType: FOLDER, parents: ["rootfolder"] },
+    deep1: { id: "deep1", name: "Tools", mimeType: FOLDER, parents: ["sub1"] },
+  };
+  const g = mockGoogle({
+    files,
+    children: {
+      rootfolder: [{ id: "sub1", name: "Programs", mimeType: FOLDER }],
+      sub1: [{ id: "deep1", name: "Tools", mimeType: FOLDER }],
+      deep1: [{ id: "file1", name: "a.txt", mimeType: "text/plain", size: "5" }],
+    },
+  });
+  try {
+    const root = await (await worker.fetch(req("/api/files"), kvEnv)).json();
+    const code = root.items[0].code;
+    assert.match(code, /^[A-Za-z0-9_-]{10}$/);
+    // Same folder, same code on every listing.
+    const root2 = await (await worker.fetch(req("/api/files"), kvEnv)).json();
+    assert.equal(root2.items[0].code, code);
+    // Resolve by code; response carries the full breadcrumb.
+    const sub = await (await worker.fetch(
+      req("/api/files?folder_id=f." + code), kvEnv)).json();
+    assert.equal(sub.items[0].name, "Tools");
+    assert.deepEqual(sub.path_stack.map((p) => p.name), ["Programs"]);
+    assert.equal(sub.code, code);
+    const deepCode = sub.items[0].code;
+    assert.match(deepCode, /^[A-Za-z0-9_-]{10}$/);
+    const deep = await (await worker.fetch(
+      req("/api/files?folder_id=f." + deepCode), kvEnv)).json();
+    assert.deepEqual(deep.path_stack.map((p) => p.name), ["Programs", "Tools"]);
+    // Unknown code is a clean 400, not a root listing.
+    assert.equal((await worker.fetch(
+      req("/api/files?folder_id=f.AAAAAAAAAA"), kvEnv)).status, 400);
   } finally { g.restore(); }
 });

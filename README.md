@@ -12,8 +12,10 @@ Visitors browse folders and download files without login. No upload, no delete, 
 
 - Browse + download one Drive folder tree, confined to `ROOT_FOLDER_ID`
   (ancestry-checked; anything outside is rejected)
-- Deep-link folders: the URL follows the folder, refresh and the Back
-  button keep your place, folder links can be shared
+- Deep-link folders with a fixed 10-character code (`/#aB3xK9pQ2m`, same
+  length at any depth; code→folder mapping in KV): the URL follows the
+  folder, refresh and the Back button keep your place, folder links can
+  be shared (older long-hash links still work)
 - Sort by name / last modified / size (click a column header), filter the
   current folder (`/` focuses the filter), folder summary line
 - Global search across all folders (Enter in the filter box), with each

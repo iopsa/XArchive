@@ -6,6 +6,9 @@
   // readable in the URL. Cosmetic only: ids still appear in API responses.
   function hashFor(st){
     if(st.length<2)return '';
+    // Fixed-length 10-char folder code, same size at any depth.
+    var last=st[st.length-1];
+    if(last.code)return '#'+last.code;
     var raw=JSON.stringify(st.slice(1));
     var b64=btoa(unescape(encodeURIComponent(raw)))
       .replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
@@ -31,6 +34,10 @@
     var h=location.hash.replace(/^#/,'');
     var out=[{id:'',name:'Root'}];
     if(!h)return out;
+    if(/^[A-Za-z0-9_-]{10}$/.test(h)){
+      out.push({id:'f.'+h,name:'',code:h});
+      return out;
+    }
     try{
       var b64=h.replace(/-/g,'+').replace(/_/g,'/');
       while(b64.length%4)b64+='=';
@@ -221,10 +228,11 @@
             // Rebuild the real breadcrumb from the search result path.
             stack=[{id:'',name:'Root'}].concat(it.path_stack);
             var last=stack[stack.length-1];
-            if(last.name!==it.name)stack.push({id:it.id,name:it.name});
+            if(last.name!==it.name)stack.push({id:it.id,name:it.name,code:it.code});
+            else if(it.code)last.code=it.code;
           }
-          else if(searchMode){stack=[{id:'',name:'Root'},{id:it.id,name:it.name}];}
-          else stack.push({id:it.id,name:it.name});
+          else if(searchMode){stack=[{id:'',name:'Root'},{id:it.id,name:it.name,code:it.code}];}
+          else stack.push({id:it.id,name:it.name,code:it.code});
           q.value='';navigate();
         };
         n.appendChild(b);}
@@ -254,11 +262,12 @@
           var st;
           if(searchMode&&it.path_stack&&it.path_stack.length){
             st=[{id:'',name:'Root'}].concat(it.path_stack);
-            if(st[st.length-1].name!==it.name)st.push({id:it.id,name:it.name});
+            if(st[st.length-1].name!==it.name)st.push({id:it.id,name:it.name,code:it.code});
+            else if(it.code)st[st.length-1].code=it.code;
           }else if(searchMode){
-            st=[{id:'',name:'Root'},{id:it.id,name:it.name}];
+            st=[{id:'',name:'Root'},{id:it.id,name:it.name,code:it.code}];
           }else{
-            st=stack.concat([{id:it.id,name:it.name}]);
+            st=stack.concat([{id:it.id,name:it.name,code:it.code}]);
           }
           copyText(location.origin+location.pathname+hashFor(st),'Folder link copied');
         };
@@ -323,7 +332,12 @@
       .then(function(r){if(!r.ok)throw new Error(r.status);return r.json();})
       .then(function(d){
         if(seq!==loadSeq)return; // a newer navigation superseded this one
-        items=d.items||[];truncated=!!d.truncated;render();
+        items=d.items||[];truncated=!!d.truncated;
+        if(d.path_stack&&d.path_stack.length){
+          stack=[{id:'',name:'Root'}].concat(d.path_stack);
+          renderCrumbs();
+        }
+        render();
         if(d.truncated)state.textContent='Listing truncated — showing the first '+items.length+' items.';})
       .catch(function(){
         if(seq!==loadSeq)return;

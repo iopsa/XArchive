@@ -510,9 +510,51 @@ async function batchStatus(request, env, cfg) {
   return json({ results });
 }
 
+// --- Short folder codes ---
+// Deep-link hashes used to carry the whole breadcrumb stack of long tokens,
+// growing with every subfolder. Now each folder gets a fixed 10-character
+// code (deterministic HMAC of its id) mapped to the real id in KV, so the
+// URL is the same short length at any depth: /#aB3xK9pQ2m
+const CODE_RE = /^[A-Za-z0-9_-]{10}$/;
+async function folderCode(cfg, id) {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode("xarchive-folder-code:" + cfg.refreshToken + ":" + id));
+  return b64url(new Uint8Array(digest)).slice(0, 10);
+}
+async function ensureFolderCode(env, cfg, id) {
+  const kv = env.STATUS_CACHE || null;
+  if (!kv) return null;
+  try {
+    const code = await folderCode(cfg, id);
+    const existing = await kv.get("link:" + code);
+    if (existing === id) return code;
+    if (existing) return null; // 60-bit collision: fall back to long hash
+    await kv.put("link:" + code, id);
+    return code;
+  } catch {
+    return null;
+  }
+}
+async function resolveFolderCode(env, code) {
+  const kv = env.STATUS_CACHE || null;
+  if (!kv || !CODE_RE.test(code)) return "";
+  try {
+    return (await kv.get("link:" + code)) || "";
+  } catch {
+    return "";
+  }
+}
+// folder_id parameter forms: "" (root), t.* token, f.<code>, legacy raw id.
+async function resolveFolderParam(env, cfg, raw) {
+  if (!raw) return cfg.rootId;
+  if (raw.startsWith("f.")) return resolveFolderCode(env, raw.slice(2));
+  return detokenizeId(cfg, raw);
+}
+
 // Normalize one Drive entry for listing/search responses. Shortcuts report
 // their target's type/size (fetched only when a shortcut is present).
-async function normalizeItem(cfg, f) {
+async function normalizeItem(env, cfg, f) {
   let mime = String(f.mimeType ?? "");
   let size = Number(f.size) || 0;
   let modified = String(f.modifiedTime ?? "");
@@ -529,11 +571,14 @@ async function normalizeItem(cfg, f) {
       }
     } catch {}
   }
+  const isFolder = mime === FOLDER_MIME;
   return {
     id: await tokenizeId(cfg, String(f.id ?? "")),
+    // Fixed-length deep-link code for folders (null without KV).
+    code: isFolder ? await ensureFolderCode(env, cfg, String(f.id ?? "")) : null,
     name: String(f.name ?? ""),
     mime_type: mime,
-    is_folder: mime === FOLDER_MIME,
+    is_folder: isFolder,
     is_native: mime.startsWith("application/vnd.google-apps.") && mime !== FOLDER_MIME,
     size,
     modified_time: modified,
@@ -545,7 +590,7 @@ async function normalizeItem(cfg, f) {
 // so only items under the root are ever returned. Pages through candidates
 // (matches outside the root must not crowd out matches inside it) and
 // reports each result's folder path.
-async function searchFiles(request, cfg) {
+async function searchFiles(request, env, cfg) {
   const url = new URL(request.url);
   const q = (url.searchParams.get("q") || "").trim().slice(0, 100);
   if (q.length < 2) return json({ error: "query too short" }, 400);
@@ -577,7 +622,7 @@ async function searchFiles(request, cfg) {
         for (let j = 0; j < batch.length && items.length < 50; j++) {
           if (!checks[j]) continue;
           const f = batch[j];
-          const item = await normalizeItem(cfg, f);
+          const item = await normalizeItem(env, cfg, f);
           let path = [];
           try {
             path = (await pathToRoot(cfg, f, item.is_folder)) || [];
@@ -585,6 +630,7 @@ async function searchFiles(request, cfg) {
           item.path = path.map((p) => p.name).join("/");
           item.path_stack = await Promise.all(path.map(async (p) => ({
             id: await tokenizeId(cfg, p.id),
+            code: await ensureFolderCode(env, cfg, p.id),
             name: p.name,
           })));
           items.push(item);
@@ -640,13 +686,13 @@ function health(env, cfg) {
   });
 }
 
-async function listFolder(request, cfg) {
+async function listFolder(request, env, cfg) {
   // Short edge cache so repeat visits do not hit the Drive API every time.
   // Keyed by the deterministic folder token, so legacy raw ids and tokens
   // for the same folder share one entry.
   const url = new URL(request.url);
   const raw = url.searchParams.get("folder_id") || "";
-  const folderId = raw ? await detokenizeId(cfg, raw) : cfg.rootId;
+  const folderId = await resolveFolderParam(env, cfg, raw);
   const cache = typeof caches !== "undefined" ? caches.default : null;
   let cacheKey = null;
   if (cache && folderId && ID_RE.test(folderId)) {
@@ -657,7 +703,7 @@ async function listFolder(request, cfg) {
       if (hit) return hit;
     } catch {}
   }
-  const res = await listFolderLive(request, cfg);
+  const res = await listFolderLive(request, env, cfg);
   if (cache && cacheKey && res.ok) {
     try {
       const stored = new Response(res.clone().body, res);
@@ -668,16 +714,17 @@ async function listFolder(request, cfg) {
   return res;
 }
 
-async function listFolderLive(request, cfg) {
+async function listFolderLive(request, env, cfg) {
   const url = new URL(request.url);
   const raw = url.searchParams.get("folder_id") || "";
   // An explicitly given but undecodable/invalid id is an error, never a
   // silent fallback to the root listing.
-  let folderId = raw ? await detokenizeId(cfg, raw) : cfg.rootId;
+  let folderId = await resolveFolderParam(env, cfg, raw);
   if (!folderId || !ID_RE.test(folderId)) {
     return json({ error: "invalid folder_id" }, 400);
   }
 
+  let folderMeta = null;
   if (folderId !== cfg.rootId) {
     let meta;
     try {
@@ -705,6 +752,7 @@ async function listFolderLive(request, cfg) {
       return json({ error: "drive unavailable" }, 502);
     }
     if (!ok) return json({ error: "not found" }, 404);
+    folderMeta = meta;
   }
 
   const items = [];
@@ -725,7 +773,7 @@ async function listFolderLive(request, cfg) {
       if (!res.ok) return json({ error: "drive unavailable" }, 502);
       const data = await res.json();
       for (const f of data.files || []) {
-        items.push(await normalizeItem(cfg, f));
+        items.push(await normalizeItem(env, cfg, f));
       }
       pageToken = data.nextPageToken || "";
       if (!pageToken) break;
@@ -734,7 +782,26 @@ async function listFolderLive(request, cfg) {
   } catch {
     return json({ error: "drive unavailable" }, 502);
   }
-  return json({ folder_id: folderId === cfg.rootId ? "" : await tokenizeId(cfg, folderId), items, truncated });
+  // Breadcrumb for the current folder, so a short-code deep-link (which
+  // carries no names) still renders the full Root / A / B trail.
+  let pathStack = [];
+  if (folderMeta) {
+    try {
+      const path = (await pathToRoot(cfg, folderMeta, true)) || [];
+      pathStack = await Promise.all(path.map(async (p) => ({
+        id: await tokenizeId(cfg, p.id),
+        code: await ensureFolderCode(env, cfg, p.id),
+        name: p.name,
+      })));
+    } catch {}
+  }
+  return json({
+    folder_id: folderId === cfg.rootId ? "" : await tokenizeId(cfg, folderId),
+    code: folderId === cfg.rootId ? null : await ensureFolderCode(env, cfg, folderId),
+    path_stack: pathStack,
+    items,
+    truncated,
+  });
 }
 
 function contentDisposition(name, disposition = "attachment") {
@@ -941,8 +1008,8 @@ export default {
 
     // /api/files is the primary listing route (xinu-archive parity);
     // /api/list stays as a compatibility alias.
-    if (path === "/api/files" || path === "/api/list") return listFolder(request, cfg);
-    if (path === "/api/search") return searchFiles(request, cfg);
+    if (path === "/api/files" || path === "/api/list") return listFolder(request, env, cfg);
+    if (path === "/api/search") return searchFiles(request, env, cfg);
     if (path === "/api/status") return batchStatus(request, env, cfg);
 
     const safeId = (raw) => {
