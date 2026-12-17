@@ -1,64 +1,24 @@
 # XArchive
 
-Standalone public, read-only Google Drive viewer running as a single
-Cloudflare Worker. It connects directly to **one** Google Drive account and
-publishes **one** root folder: visitors can browse folders, inspect file
-details, see whether Google has blocked a file as malware/spam, and
-download files — no login, no upload, no delete, no admin surface at all.
-
-It follows the same shape as the previous `xinu-archive` Worker: the Worker
-handles `/api/*`, and the frontend is static files in `public/` served by
-**Workers Assets** (binding `ASSETS`). Status results are cached in an
-optional **KV** namespace (`STATUS_CACHE`); without the binding everything
-still works, just uncached.
-
-Only items under the configured root folder are ever served. Before listing,
-checking, or downloading any non-root id, the Worker verifies ancestry by
-walking Drive `parents` up to the root; anything outside is rejected.
-Trashed items are hidden, folders cannot be downloaded, and native Google
-formats (Docs/Sheets/Slides) return `400` — export them in Drive first if
-they should be downloadable.
-
-## Preview
+Public, read-only Google Drive viewer as a single Cloudflare Worker —
+live at [viewer.example.com](https://viewer.example.com). Visitors browse folders and
+download files without login. No upload, no delete, no admin surface.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/preview-dark.png">
-  <img alt="XArchive viewer — folder listing with download links and a blocked-file badge" src="docs/preview-light.png">
+  <img alt="XArchive viewer" src="docs/preview-light.png">
 </picture>
 
-*Sample data. The UI follows the visitor's system theme (light/dark)
-automatically; files Google blocks as malware/spam get a
-"⚠ Blocked by Google" badge and no download link.*
+## Features
 
-## Routes
-
-| Route | Description |
-| --- | --- |
-| `GET /` (and any non-`/api/` path) | Viewer UI from Workers Assets (`public/index.html`): list view, breadcrumb, folder filter, automatic dark mode, blocked-file badges |
-| `GET /api/health` | `{ status, configured, title, root_configured, status_cache }` — configuration summary, never secrets (`/healthz` is an alias) |
-| `GET /api/files?folder_id=<id>` | JSON `{ folder_id, items: [{ id, name, mime_type, is_folder, size, modified_time }], truncated }`; `folder_id` defaults to the root (`/api/list` is a compatibility alias) |
-| `GET /api/files/:id/status` | JSON `{ id, name, blocked, reason, can_download, checked_at, cached }` — whether Google blocks the file (malware/spam) |
-| `GET /api/download/:id` | Streams the file from Drive (`Range`/`If-Range` supported, resumable); `403` with `{ blocked: true, reason }` for blocked files (`/api/download?id=<id>` is a compatibility alias) |
-
-Only `GET` is accepted on the API. Google errors surface as a generic `502`
-JSON; Google error bodies are never relayed.
-
-### Blocked-file status
-
-Google flags abusive files in Drive API v3 metadata two ways: a
-`contentRestrictions` entry whose reason names the abuse (malware, spam,
-…), and `capabilities.canDownload` flipping to `false` — the same flag that
-makes media downloads fail. The status endpoint checks both (after the same
-ancestry check as download) and reports `blocked: true` with Google's reason
-when available. Downloads of blocked files are refused up front with `403`
-instead of failing midway.
-
-Results are cached in KV under `status:<id>` for 6 hours when the
-`STATUS_CACHE` binding exists. The binding is optional: with no KV (or a KV
-error) the endpoint answers from a live Drive metadata check. The UI asks
-for the status of each visible file (capped fan-out), shows a
-"⚠ Blocked by Google" badge, and removes the download link for blocked
-files.
+- Browse + download one Drive folder tree, confined to `ROOT_FOLDER_ID`
+  (ancestry-checked; anything outside is rejected)
+- Blocked-file check: files Google flags as malware/spam get a
+  "⚠ Blocked by Google" badge and cannot be downloaded
+  (`GET /api/files/:id/status`, cached in KV `STATUS_CACHE`)
+- Frontend in `public/` via Workers Assets, automatic light/dark theme
+- API: `GET /api/health`, `GET /api/files?folder_id=`,
+  `GET /api/files/:id/status`, `GET /api/download/:id` (Range/resume)
 
 ## Configuration
 
@@ -66,113 +26,54 @@ files.
 | --- | --- | --- |
 | `GOOGLE_CLIENT_ID` | secret | OAuth client id |
 | `GOOGLE_CLIENT_SECRET` | secret | OAuth client secret |
-| `GOOGLE_REFRESH_TOKEN` | secret | Refresh token for the Drive account (read-only scope is enough) |
-| `ROOT_FOLDER_ID` | var in `wrangler.toml` | Drive folder id published as the archive root |
-| `SITE_TITLE` | var, optional | Page title (default `Xinu Archive`), served via `/api/health` |
-| `ASSETS` | Workers Assets binding | Static frontend in `public/` (configured in `wrangler.toml`) |
-| `STATUS_CACHE` | KV binding, optional | Cache for blocked-file status results |
+| `GOOGLE_REFRESH_TOKEN` | secret | Refresh token, `drive.readonly` scope |
+| `ROOT_FOLDER_ID` | var (`wrangler.toml`) | Drive folder published as root |
+| `SITE_TITLE` | var, optional | Page title (default `Xinu Archive`) |
+| `STATUS_CACHE` | KV binding | Blocked-file status cache |
+| `ASSETS` | Assets binding | Static frontend in `public/` |
 
-### Google Cloud setup (one time)
-
-1. In [Google Cloud Console](https://console.cloud.google.com/), create a
-   project and enable the **Google Drive API**.
-2. Configure the OAuth consent screen. Set it to **In production** —
-   refresh tokens issued while the app is in *Testing* mode expire after
-   7 days.
-3. Create an OAuth client of type **Web application** and add
-   `https://developers.google.com/oauthplayground` as an authorized
-   redirect URI.
-4. Get a refresh token, e.g. via the
-   [OAuth 2.0 Playground](https://developers.google.com/oauthplayground):
-   open the gear menu, check *Use your own OAuth credentials*, enter the
-   client id/secret, then authorize the scope
-   `https://www.googleapis.com/auth/drive.readonly` with the Drive account
-   that owns the archive, and exchange the code for tokens. Copy the
-   **refresh token**.
-5. Find `ROOT_FOLDER_ID`: open the archive folder in Drive; the id is the
-   last part of the URL (`.../folders/<ROOT_FOLDER_ID>`).
-
-## Develop
-
-```bash
-npm test            # node --test, mocks Google token + Drive fetch + KV
-npx wrangler dev    # local Worker + assets on http://localhost:8787
-```
-
-For local development, copy `.dev.vars.example` to `.dev.vars` and fill it
-in (`.dev.vars` is git-ignored). No build step and no runtime dependencies;
-`src/index.js` and `public/index.html` are plain JavaScript/HTML.
+Secrets live only on the Worker, never in this repo.
 
 ## Deploy
 
-This repo is configured to **overwrite the existing `xarchive`
-Worker** (renamed from `xinu-archive`): `wrangler.toml` carries that Worker name, the real
-`ROOT_FOLDER_ID`, and the existing `STATUS_CACHE` KV binding, so deploying
-keeps the Google secrets and the `viewer.example.com` custom domain already
-attached to the Worker — only the code changes. Secrets are never in this
-repo. Connect the GitHub repo via Workers Builds (below) or deploy by hand:
-
-```bash
-npx wrangler login
-npx wrangler deploy
-```
-
-For a fresh Worker instead, the one-time setup is:
-npx wrangler login
-# 1. Set ROOT_FOLDER_ID (and SITE_TITLE) in wrangler.toml
-# 2. Create the status-cache KV namespace (optional but recommended),
-#    then uncomment the [[kv_namespaces]] block in wrangler.toml and
-#    fill in the id it prints:
-npx wrangler kv namespace create STATUS_CACHE
-# 3. Store the Google credentials as secrets:
-npx wrangler secret put GOOGLE_CLIENT_ID
-npx wrangler secret put GOOGLE_CLIENT_SECRET
-npx wrangler secret put GOOGLE_REFRESH_TOKEN
-# 4. Deploy (uploads the Worker and the public/ assets together):
-npx wrangler deploy
-```
-
-### Workers Builds (git-connected)
-
-Connect this repository in the Cloudflare dashboard so every push to
-`main` deploys to the Worker automatically:
-**Workers & Pages → xarchive → Settings → Builds → Connect**, pick the
-GitHub repo (`iopsa/XArchive`) and branch `main`, with:
+Every push to `main` deploys automatically via **Workers Builds**
+(connected to GitHub `iopsa/XArchive`):
 
 - Build command: `npm install`
 - Deploy command: `npx wrangler deploy`
 - Root directory: `/`
 
-`wrangler` is pinned as a devDependency, and `wrangler.toml` is the source
-of truth for the Worker name, vars, and bindings — a deploy from this repo
-keeps the Google secrets already stored on the Worker (secrets are never
-in the repo).
+Manual deploy works too:
 
-### Custom domain `viewer.example.com`
+```bash
+npm install
+npx wrangler login
+npx wrangler deploy
+```
 
-Either uncomment the `routes` block in `wrangler.toml` and redeploy, or in
-the Cloudflare dashboard open **Workers & Pages → xarcwork → Settings →
-Domains & Routes** and add route `viewer.example.com/*` on the `viewer.example.com`
-zone. The zone needs a proxied DNS record for `viewer.example.com` (an `AAAA`
-record pointing at `100::` works as a placeholder when only the Worker
-answers). If the old `xinu-archive` Worker still holds the domain, remove
-its route/custom domain first so only one Worker answers.
+`wrangler.toml` targets the existing `xarchive` Worker, so deploys keep
+its Google secrets and the `viewer.example.com` custom domain.
 
-## Security notes
+### First-time Google setup
 
-- Read-only by construction: only `GET`, only list + status + download, and
-  a read-only Drive scope (`drive.readonly`) is sufficient.
-- Root confinement: non-root ids are ancestry-checked against
-  `ROOT_FOLDER_ID` before anything is listed, checked, or streamed; trashed
-  items are never served.
-- Credentials never reach the browser; the access token is cached in Worker
-  memory only until near expiry. `/api/health` reports only booleans and
-  the site title.
-- API responses are `no-store` with `nosniff` / frame / referrer
-  protections; the static frontend contains no secrets.
-- Downloads stream through the Worker without buffering the whole file and
-  forward `Range` / `If-Range`, so resumable downloads work. Files Google
-  blocks as malware/spam are refused with `403` before any bytes flow.
+1. Google Cloud Console: create a project, enable **Google Drive API**.
+2. OAuth consent screen: set to **In production** (Testing-mode refresh
+   tokens expire after 7 days).
+3. Create a **Web application** OAuth client; add
+   `https://developers.google.com/oauthplayground` as redirect URI.
+4. In [OAuth Playground](https://developers.google.com/oauthplayground),
+   use your own credentials, authorize
+   `https://www.googleapis.com/auth/drive.readonly`, copy the refresh token.
+5. Set the three secrets on the Worker
+   (`npx wrangler secret put GOOGLE_CLIENT_ID`, etc.) and put the archive
+   folder's id in `ROOT_FOLDER_ID`.
+
+## Develop
+
+```bash
+npm test          # unit tests, Google/KV mocked
+npx wrangler dev  # local Worker + assets (copy .dev.vars.example to .dev.vars first)
+```
 
 ## License
 
