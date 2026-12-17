@@ -37,7 +37,7 @@
   .crumbs span{color:var(--muted);margin:0 6px}
   #q{background:var(--card);border:1px solid var(--line);color:var(--ink);border-radius:999px;padding:8px 16px;font:14px ui-monospace,Menlo,monospace;min-width:200px}
   table{width:100%;border-collapse:collapse;margin-top:8px;table-layout:fixed}
-  col.c-type{width:54px}col.c-mod{width:112px}col.c-size{width:76px}col.c-act{width:108px}
+  col.c-type{width:40px}col.c-mod{width:112px}col.c-size{width:76px}col.c-act{width:108px}
   th{font:11px ui-monospace,Menlo,monospace;letter-spacing:.14em;white-space:nowrap;text-transform:uppercase;color:var(--muted);text-align:left;padding:14px 8px 8px}
   td{padding:11px 8px;border-top:1px solid var(--line);vertical-align:top;min-width:0}
   .name{font-family:'Ubuntu',system-ui,sans-serif}
@@ -49,6 +49,8 @@
   .name button{background:none;border:0;color:var(--ink);cursor:pointer;font:inherit;font-weight:500;text-align:left;padding:0;width:100%}
   .name button:hover{color:var(--accent);text-decoration:underline}
   .meta{font:13px ui-monospace,Menlo,monospace;color:var(--muted);white-space:nowrap}
+  .type-ico{display:inline-flex;color:var(--accent)}
+  .type-ico svg{width:19px;height:19px}
   .dl{font:12px ui-monospace,Menlo,monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:5px 12px;white-space:nowrap}
   .dl:hover{border-color:var(--accent)}
   .badge{display:inline-block;font:11px ui-monospace,Menlo,monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--warn);background:var(--warnbg);border:1px solid var(--warn);border-radius:999px;padding:2px 9px;margin-top:5px;white-space:nowrap}
@@ -61,7 +63,7 @@
     h1{font-size:30px}
     .lede{margin-bottom:24px;font-size:15px}
     .hideS{display:none}
-    col.c-type{width:44px}col.c-size{width:62px}col.c-act{width:92px}
+    col.c-type{width:34px}col.c-size{width:62px}col.c-act{width:92px}
     th{padding:12px 5px 7px}
     td{padding:10px 5px}
     .name{font-size:14.5px}
@@ -200,6 +202,32 @@
     if(byExt[ext]) return byExt[ext];
     return ext&&ext!==it.name.toLowerCase()?ext.charAt(0).toUpperCase()+ext.slice(1,8):'File';
   }
+  // Type column shows an icon only; the label stays as a tooltip.
+  var TYPE_ICONS={
+    Dir:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+    Zip:'<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M12 3v3M12 9v2M12 14v2M10 18h4"/>',
+    Arc:'<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/>',
+    Iso:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/>',
+    Txt:'<path d="M6 2h8l4 4v16H6z"/><path d="M14 2v4h4M9 12h6M9 16h6"/>',
+    Img:'<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m4 18 5-5 3 3 3-3 5 5"/>',
+    Vid:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3z"/>',
+    Aud:'<path d="M9 18V6l10-2v11"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="15" r="2.5"/>',
+    Pdf:'<path d="M6 2h8l4 4v16H6z"/><path d="M14 2v4h4M9 17v-6h2a2 2 0 0 1 0 4H9"/>',
+    Exe:'<rect x="4" y="4" width="16" height="16" rx="3"/><path d="m9 15 6-6M9 9h.01M15 15h.01"/>',
+    Apk:'<rect x="6" y="8" width="12" height="10" rx="2"/><path d="M9 8 7 4M15 8l2-4M9.5 13h.01M14.5 13h.01M4 12v4M20 12v4"/>',
+    Doc:'<path d="M6 2h8l4 4v16H6z"/><path d="M14 2v4h4M9 12h6M9 16h4"/>',
+    Xls:'<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 9h16M4 15h16M12 3v18"/>',
+    Ppt:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M12 16v3M8 21l4-2 4 2"/>',
+    Json:'<path d="M8 3H7a2 2 0 0 0-2 2v4a2 2 0 0 1-2 2 2 2 0 0 1 2 2v4a2 2 0 0 0 2 2h1M16 3h1a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2 2 2 0 0 0-2 2v4a2 2 0 0 1-2 2h-1"/>',
+    Csv:'<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 9h16M4 15h16"/>',
+    File:'<path d="M6 2h8l4 4v16H6z"/><path d="M14 2v4h4"/>'
+  };
+  function typeIcon(label){
+    var paths=TYPE_ICONS[label]||TYPE_ICONS.File;
+    return '<span class="type-ico" title="'+label+'" role="img" aria-label="'+label+'">'+
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" '+
+      'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+paths+'</svg></span>';
+  }
   function render(){
     var seq=++renderSeq;
     var needle=q.value.trim().toLowerCase();
@@ -208,8 +236,8 @@
     var jobs=[];
     shown.forEach(function(it){
       var tr=document.createElement('tr');
-      var t=document.createElement('td');t.className='meta';
-      t.textContent=typeLabel(it);
+      var t=document.createElement('td');
+      t.innerHTML=typeIcon(typeLabel(it));
       var n=document.createElement('td');n.className='name';
       if(it.is_folder){var b=document.createElement('button');b.className='nm';
         b.textContent=it.name+'/';b.title=it.name;
