@@ -2,18 +2,35 @@
   var stack=[{id:'',name:'Root'}], items=[], renderSeq=0, truncated=false;
   var sortKey=null, sortDir=1, statusCache={}, searchMode=false;
   // Deep-link: folder stack lives in the URL hash so refresh/share/back work.
+  // Deep-link hash is scrambled (base64url) so folder ids/names are not
+  // readable in the URL. Cosmetic only: ids still appear in API responses.
   function stackToHash(){
-    return '#'+stack.slice(1).map(function(c){
-      return encodeURIComponent(c.id)+'~'+encodeURIComponent(c.name);
-    }).join('/');
+    if(stack.length<2)return '';
+    var raw=JSON.stringify(stack.slice(1));
+    var b64=btoa(unescape(encodeURIComponent(raw)))
+      .replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+    return '#'+b64;
   }
   function stackFromHash(){
     var h=location.hash.replace(/^#/,'');
     var out=[{id:'',name:'Root'}];
-    if(h)h.split('/').forEach(function(part){
+    if(!h)return out;
+    try{
+      var b64=h.replace(/-/g,'+').replace(/_/g,'/');
+      while(b64.length%4)b64+='=';
+      var parsed=JSON.parse(decodeURIComponent(escape(atob(b64))));
+      if(Array.isArray(parsed))parsed.forEach(function(c){
+        if(c&&c.id&&c.name)out.push({id:String(c.id),name:String(c.name)});
+      });
+      return out;
+    }catch(e){}
+    // Legacy plain format (id~name/id~name) from older shared links.
+    h.split('/').forEach(function(part){
       var i=part.indexOf('~');
-      if(i>0)out.push({id:decodeURIComponent(part.slice(0,i)),
-                       name:decodeURIComponent(part.slice(i+1))});
+      if(i>0)try{
+        out.push({id:decodeURIComponent(part.slice(0,i)),
+                  name:decodeURIComponent(part.slice(i+1))});
+      }catch(e){}
     });
     return out;
   }
