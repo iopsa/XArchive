@@ -892,3 +892,11 @@ test('inline PDF omits sandbox CSP, other inline keeps it', async () => {
   assert.equal(res.headers.get('content-security-policy'),
     "default-src 'none'; sandbox");
 });
+
+test('frontend: helpers used by render are defined', async () => {
+  const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
+  assert.match(app, /function previewKind\(/);
+  assert.match(app, /copyFolderBtn=document\.getElementById\('copyFolder'\)/);
+  assert.match(app, /moreBtn=document\.getElementById\('moreBtn'\)/);
+  assert.match(app, /function runSearch\(/);
+});
