@@ -1,4 +1,4 @@
-# XArcWork
+# XArchive
 
 Standalone public, read-only Google Drive viewer running as a single
 Cloudflare Worker. It connects directly to **one** Google Drive account and
@@ -23,7 +23,7 @@ they should be downloadable.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/preview-dark.png">
-  <img alt="XArcWork viewer — folder listing with download links and a blocked-file badge" src="docs/preview-light.png">
+  <img alt="XArchive viewer — folder listing with download links and a blocked-file badge" src="docs/preview-light.png">
 </picture>
 
 *Sample data. The UI follows the visitor's system theme (light/dark)
@@ -136,7 +136,7 @@ npx wrangler deploy
 
 Instead of deploying by hand, connect this repository in the Cloudflare
 dashboard: **Workers & Pages → xarcwork → Settings → Builds → Connect**,
-pick the GitHub repo (`iopsa/XArcWork`) and branch `main`, leave the build
+pick the GitHub repo (`iopsa/XArchive`) and branch `main`, leave the build
 command empty and use `npx wrangler deploy` as the deploy command. Every
 push then deploys automatically. Secrets, vars, and the KV binding are
 still set once as above (dashboard **Settings → Variables and Secrets** /

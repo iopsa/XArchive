@@ -1,4 +1,4 @@
-# XArcWork deploys by overwriting the existing xinu-archive Worker, so the
+# XArchive deploys by overwriting the existing xinu-archive Worker, so the
 # Google secrets, KV binding, and viewer.example.com domain already attached to it
 # stay in place — only the code changes. Keep `name` as "xinu-archive".
 name = "xinu-archive"

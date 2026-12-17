@@ -1,4 +1,4 @@
-// XArcWork — standalone public read-only Google Drive viewer, Cloudflare Worker.
+// XArchive — standalone public read-only Google Drive viewer, Cloudflare Worker.
 //
 // Connects directly to ONE Google Drive account via OAuth refresh token and
 // serves a public, no-login browser for a single root folder: list folders,
