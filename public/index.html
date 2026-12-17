@@ -132,33 +132,33 @@
     var m=(it.mime_type||'').toLowerCase();
     var ext=(it.name.split('.').pop()||'').toLowerCase();
     var byMime={
-      'application/pdf':'PDF','application/zip':'ZIP',
-      'application/gzip':'ARC','application/x-tar':'ARC',
-      'application/x-7z-compressed':'ARC','application/x-rar-compressed':'ARC',
-      'application/x-iso9660-image':'ISO','application/octet-stream':'File',
-      'application/x-msdownload':'EXE','application/x-executable':'EXE',
-      'application/vnd.android.package-archive':'APK',
-      'text/plain':'TXT','text/markdown':'TXT','text/csv':'CSV',
-      'application/json':'JSON',
-      'application/msword':'DOC',
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document':'DOC',
-      'application/vnd.ms-excel':'XLS',
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'XLS',
-      'application/vnd.ms-powerpoint':'PPT',
-      'application/vnd.openxmlformats-officedocument.presentationml.presentation':'PPT'
+      'application/pdf':'Pdf','application/zip':'Zip',
+      'application/gzip':'Arc','application/x-tar':'Arc',
+      'application/x-7z-compressed':'Arc','application/x-rar-compressed':'Arc',
+      'application/x-iso9660-image':'Iso','application/octet-stream':'File',
+      'application/x-msdownload':'Exe','application/x-executable':'Exe',
+      'application/vnd.android.package-archive':'Apk',
+      'text/plain':'Txt','text/markdown':'Txt','text/csv':'Csv',
+      'application/json':'Json',
+      'application/msword':'Doc',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document':'Doc',
+      'application/vnd.ms-excel':'Xls',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'Xls',
+      'application/vnd.ms-powerpoint':'Ppt',
+      'application/vnd.openxmlformats-officedocument.presentationml.presentation':'Ppt'
     };
     if(byMime[m]) return byMime[m];
-    if(m.indexOf('image/')===0) return 'IMG';
-    if(m.indexOf('video/')===0) return 'VID';
-    if(m.indexOf('audio/')===0) return 'AUD';
-    if(m.indexOf('text/')===0) return 'TXT';
-    var byExt={iso:'ISO',zip:'ZIP',rar:'ARC','7z':'ARC',tar:'ARC',gz:'ARC',
-      exe:'EXE',msi:'EXE',apk:'APK',pdf:'PDF',txt:'TXT',md:'TXT',csv:'CSV',json:'JSON',
-      jpg:'IMG',jpeg:'IMG',png:'IMG',gif:'IMG',webp:'IMG',svg:'IMG',
-      mp4:'VID',mkv:'VID',webm:'VID',mov:'VID',mp3:'AUD',flac:'AUD',wav:'AUD',ogg:'AUD',
-      doc:'DOC',docx:'DOC',xls:'XLS',xlsx:'XLS',ppt:'PPT',pptx:'PPT'};
+    if(m.indexOf('image/')===0) return 'Img';
+    if(m.indexOf('video/')===0) return 'Vid';
+    if(m.indexOf('audio/')===0) return 'Aud';
+    if(m.indexOf('text/')===0) return 'Txt';
+    var byExt={iso:'Iso',zip:'Zip',rar:'Arc','7z':'Arc',tar:'Arc',gz:'Arc',
+      exe:'Exe',msi:'Exe',apk:'Apk',pdf:'Pdf',txt:'Txt',md:'Txt',csv:'Csv',json:'Json',
+      jpg:'Img',jpeg:'Img',png:'Img',gif:'Img',webp:'Img',svg:'Img',
+      mp4:'Vid',mkv:'Vid',webm:'Vid',mov:'Vid',mp3:'Aud',flac:'Aud',wav:'Aud',ogg:'Aud',
+      doc:'Doc',docx:'Doc',xls:'Xls',xlsx:'Xls',ppt:'Ppt',pptx:'Ppt'};
     if(byExt[ext]) return byExt[ext];
-    return ext&&ext!==it.name.toLowerCase()?ext.toUpperCase().slice(0,8):'File';
+    return ext&&ext!==it.name.toLowerCase()?ext.charAt(0).toUpperCase()+ext.slice(1,8):'File';
   }
   function render(){
     var seq=++renderSeq;
