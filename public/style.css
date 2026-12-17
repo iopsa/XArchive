@@ -129,3 +129,9 @@
   col.c-type{width:30px}
 }
 @media (max-width:400px){.dl{height:24px}}
+
+.preview-nav{display:flex;gap:6px;flex:none}
+.more-btn{display:block;margin:14px auto 0;font:12px ui-monospace,Menlo,monospace;letter-spacing:.1em;text-transform:uppercase;color:var(--accent);background:none;border:1px solid var(--line);border-radius:999px;padding:8px 18px;cursor:pointer}
+.more-btn:hover{border-color:var(--accent)}
+.thumb{width:26px;height:26px;object-fit:cover;border-radius:5px;display:block}
+@media (min-width:1024px){.thumb{width:30px;height:30px}}

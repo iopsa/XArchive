@@ -1,5 +1,6 @@
 (function(){
   var stack=[{id:'',name:'Root'}], items=[], renderSeq=0, loadSeq=0, truncated=false;
+  var renderLimit=500, searchQuery='', searchNextOffset=null, previewItems=[], previewIndex=-1;
   var sortKey=null, sortDir=1, statusCache={}, searchMode=false;
   // Deep-link: folder stack lives in the URL hash so refresh/share/back work.
   // Deep-link hash is scrambled (base64url) so folder ids/names are not
@@ -215,11 +216,19 @@
       var base=th.dataset.sort==='name'?'Name':th.dataset.sort==='size'?'Size':'Last modified';
       th.textContent=base+(sortKey===th.dataset.sort?(sortDir>0?' ↑':' ↓'):'');
     });
+    previewItems=shown.filter(function(it){return !it.is_folder&&previewKind(it);});
+    copyFolderBtn.style.display=searchMode?'none':'';
+    var visible=shown.slice(0,renderLimit);
     var jobs=[];
-    shown.forEach(function(it){
+    visible.forEach(function(it){
       var tr=document.createElement('tr');
       var t=document.createElement('td');
-      t.innerHTML=typeIcon(typeLabel(it));
+      if(!it.is_folder&&it.has_thumb&&it.code&&String(it.mime_type||'').indexOf('image/')===0){
+        var th=document.createElement('img');th.className='thumb';th.loading='lazy';th.alt='';
+        th.src='/api/thumb/f.'+encodeURIComponent(it.code);
+        th.onerror=function(){t.innerHTML=typeIcon(typeLabel(it));};
+        t.appendChild(th);
+      }else t.innerHTML=typeIcon(typeLabel(it));
       var n=document.createElement('td');n.className='name';
       if(it.is_folder){var b=document.createElement('button');b.className='nm';
         b.textContent=it.name+'/';b.title=it.name;
@@ -305,7 +314,7 @@
         link=document.createElement('a');link.className='dl';
         link.textContent='Download';
         link.setAttribute('aria-label','Download '+it.name);
-        link.href='/api/download/'+encodeURIComponent(it.id);
+        link.href=it.code?'/d/'+encodeURIComponent(it.code):'/api/download/'+encodeURIComponent(it.id);
         act.appendChild(link);
         a.appendChild(act);
         jobs.push({id:it.id,nameCell:n,actCell:a,link:act});
@@ -417,7 +426,19 @@
       previewBody=document.getElementById('previewBody'),
       previewName=document.getElementById('previewName');
   var lastFocus=null;
+  function stepPreview(dir){
+    if(!previewItems.length)return;
+    var next=previewIndex+dir;
+    if(next<0||next>=previewItems.length)return;
+    openPreview(previewItems[next]);
+  }
+  document.getElementById('previewPrev').onclick=function(){stepPreview(-1);};
+  document.getElementById('previewNext').onclick=function(){stepPreview(1);};
   function openPreview(it){
+    previewIndex=previewItems.indexOf(it);
+    document.getElementById('previewPrev').disabled=previewIndex<=0;
+    document.getElementById('previewNext').disabled=
+      previewIndex<0||previewIndex>=previewItems.length-1;
     if(statusCache[it.id]){
       showToast('Blocked by Google — cannot preview');
       return;
@@ -506,10 +527,13 @@
   document.addEventListener('keydown',function(e){
     var previewOpen=preview.classList.contains('open');
     if(e.key==='Escape'&&previewOpen)closePreview();
+    if(previewOpen&&e.key==='ArrowLeft')stepPreview(-1);
+    if(previewOpen&&e.key==='ArrowRight')stepPreview(1);
     if(e.key==='Escape'&&detail.classList.contains('open'))closeDetail();
-    if(e.key==='Tab'&&previewOpen){
-      // Keep focus inside the preview dialog.
-      var focusables=preview.querySelectorAll('button,video,audio,[tabindex]');
+    if(e.key==='Tab'&&(previewOpen||detail.classList.contains('open'))){
+      // Keep focus inside the open dialog.
+      var dialog=previewOpen?preview:detail;
+      var focusables=dialog.querySelectorAll('button:not([disabled]),video,audio,[tabindex]');
       if(focusables.length){
         var first=focusables[0],last=focusables[focusables.length-1];
         if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}
@@ -558,7 +582,7 @@
     actions.appendChild(cl);
     var dn=document.createElement('button');dn.textContent='Download';
     dn.onclick=function(){
-      location.href='/api/download/'+encodeURIComponent(it.id);
+      location.href=it.code?'/d/'+encodeURIComponent(it.code):'/api/download/'+encodeURIComponent(it.id);
     };
     actions.appendChild(dn);
     detailBody.appendChild(actions);

@@ -47,13 +47,18 @@
     <tbody id="rows"></tbody>
   </table>
   <div class="summary" id="summary" aria-live="polite"></div>
+  <button class="more-btn" id="moreBtn" hidden>Show more</button>
   <div class="state" id="state" aria-live="polite">Reading archive index…</div>
   <div class="foot" id="footTitle">XArchive</div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="preview" id="preview" role="dialog" aria-modal="true" aria-label="File preview">
   <div class="box">
     <div class="bar2"><span class="nm" id="previewName"></span>
-      <button class="close" id="previewClose" aria-label="Close preview">✕</button></div>
+      <span class="preview-nav">
+        <button class="close" id="previewPrev" aria-label="Previous file">‹</button>
+        <button class="close" id="previewNext" aria-label="Next file">›</button>
+        <button class="close" id="previewClose" aria-label="Close preview">✕</button>
+      </span></div>
     <div id="previewBody"></div>
   </div>
 </div>

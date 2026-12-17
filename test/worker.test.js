@@ -167,7 +167,7 @@ test("list root: token exchange + Drive query, items normalized, token cached", 
     assert.match(data.items[0].id, /^t\.[A-Za-z0-9_-]+$/); // opaque token
     assert.deepEqual({ ...data.items[0], id: "sub1" }, {
       id: "sub1", name: "Docs", mime_type: FOLDER, is_folder: true,
-      is_native: false, size: 0, modified_time: "2026-01-01T00:00:00Z", md5: null, code: null,
+      is_native: false, size: 0, modified_time: "2026-01-01T00:00:00Z", md5: null, has_thumb: false, code: null,
     });
     // Tokens are deterministic: same folder, same token every listing.
     const again = await (await worker.fetch(req("/api/list"), env)).json();
@@ -830,4 +830,65 @@ test("files get stable 10-char /d/<code> download links", async () => {
     // Unknown code does not fall through to the frontend.
     assert.equal((await worker.fetch(req("/d/AAAAAAAAAA"), kvEnv)).status, 400);
   } finally { g.restore(); }
+});
+
+test('search ext filter + offset pagination', async () => {
+  const mk = (id, name) => ({ id, name, mimeType: 'application/octet-stream',
+    size: '1', modifiedTime: '2026-01-01T00:00:00.000Z', parents: ['rootfolder'] });
+  let calls = 0;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('oauth2.googleapis.com')) return Response.json({ access_token: 'tok', expires_in: 3600 });
+    if (u.includes('/drive/v3/files?')) {
+      calls++;
+      return Response.json({ files: [mk('fileA', 'setup.iso'), mk('fileB', 'setup.exe')] });
+    }
+    if (u.includes('/drive/v3/files/root')) return Response.json({ id: 'root', parents: [] });
+    return new Response('x', { status: 404 });
+  };
+  const store = new Map();
+  const env2 = { ...env, STATUS_CACHE: { get: async (k) => store.get(k) ?? null, put: async (k, v) => store.set(k, v) } };
+  const res = await worker.fetch(new Request(
+    'https://example.com/api/search?q=' + encodeURIComponent('setup ext:iso')), env2);
+  const body = await res.json();
+  assert.equal(body.ext, 'iso');
+  assert.deepEqual(body.items.map((i) => i.name), ['setup.iso']);
+});
+
+test('thumbnail proxy serves googleusercontent image, rejects others', async () => {
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('oauth2.googleapis.com')) return Response.json({ access_token: 'tok', expires_in: 3600 });
+    if (u.includes('/drive/v3/files/img1')) return Response.json({ id: 'img1',
+      name: 'a.png', mimeType: 'image/png', parents: ['rootfolder'],
+      thumbnailLink: 'https://lh3.googleusercontent.com/abc=s220' });
+    if (u.includes('googleusercontent.com')) return new Response('jpegbytes',
+      { headers: { 'content-type': 'image/jpeg' } });
+    return new Response('x', { status: 404 });
+  };
+  const res = await worker.fetch(new Request('https://example.com/api/thumb/img1'), env);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-type'), 'image/jpeg');
+  assert.equal(await res.text(), 'jpegbytes');
+});
+
+test('inline PDF omits sandbox CSP, other inline keeps it', async () => {
+  const mk = (mime) => async (url) => {
+    const u = String(url);
+    if (u.includes('oauth2.googleapis.com')) return Response.json({ access_token: 'tok', expires_in: 3600 });
+    if (u.includes('alt=media')) return new Response('data',
+      { headers: { 'content-type': mime, 'content-length': '4' } });
+    if (u.includes('/drive/v3/files/doc')) return Response.json({ id: 'docX',
+      name: 'a.pdf', mimeType: mime, size: '4', parents: ['rootfolder'] });
+    return new Response('x', { status: 404 });
+  };
+  globalThis.fetch = mk('application/pdf');
+  let res = await worker.fetch(new Request(
+    'https://example.com/api/download/doc1?inline=1'), env);
+  assert.equal(res.headers.get('content-security-policy'), "default-src 'none'");
+  globalThis.fetch = mk('image/png');
+  res = await worker.fetch(new Request(
+    'https://example.com/api/download/doc2?inline=1'), env);
+  assert.equal(res.headers.get('content-security-policy'),
+    "default-src 'none'; sandbox");
 });

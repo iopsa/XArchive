@@ -62,6 +62,21 @@ function json(body, status = 200, extra = {}) {
   });
 }
 
+// Run async fn over items with bounded concurrency, preserving order.
+async function parallelMap(items, limit, fn) {
+  const out = new Array(items.length);
+  let idx = 0;
+  async function worker() {
+    while (idx < items.length) {
+      const i = idx++;
+      out[i] = await fn(items[i], i);
+    }
+  }
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
 // --- Opaque id tokens ---
 // Real Drive ids never leave the Worker: listing/search responses carry
 // AES-GCM-encrypted tokens (key derived from the refresh-token secret),
@@ -70,12 +85,12 @@ function json(body, status = 200, extra = {}) {
 // keep working.
 let idKeyCache = null;
 async function idKey(cfg) {
-  if (idKeyCache && idKeyCache.src === cfg.refreshToken) return idKeyCache.key;
+  if (idKeyCache && idKeyCache.src === cfg.tokenSecret) return idKeyCache.key;
   const digest = await crypto.subtle.digest(
-    "SHA-256", new TextEncoder().encode("xarchive-id-token:" + cfg.refreshToken));
+    "SHA-256", new TextEncoder().encode("xarchive-id-token:" + cfg.tokenSecret));
   const key = await crypto.subtle.importKey("raw", digest, "AES-GCM", false,
     ["encrypt", "decrypt"]);
-  idKeyCache = { src: cfg.refreshToken, key };
+  idKeyCache = { src: cfg.tokenSecret, key };
   return key;
 }
 function b64url(bytes) {
@@ -90,7 +105,7 @@ async function tokenizeId(cfg, id) {
   // across navigations. The token stays opaque; only equality is visible.
   const ivDigest = await crypto.subtle.digest(
     "SHA-256",
-    new TextEncoder().encode("xarchive-id-iv:" + cfg.refreshToken + ":" + id));
+    new TextEncoder().encode("xarchive-id-iv:" + cfg.tokenSecret + ":" + id));
   const iv = new Uint8Array(ivDigest).slice(0, 12);
   const ct = new Uint8Array(await crypto.subtle.encrypt(
     { name: "AES-GCM", iv }, await idKey(cfg), new TextEncoder().encode(id)));
@@ -129,6 +144,10 @@ function config(env) {
     clientId: env.GOOGLE_CLIENT_ID,
     clientSecret: env.GOOGLE_CLIENT_SECRET,
     refreshToken: env.GOOGLE_REFRESH_TOKEN,
+    // Optional: set ID_TOKEN_SECRET to decouple link tokens/codes from the
+    // refresh token. Changing it changes new tokens/codes; old short codes
+    // keep resolving through their KV mapping.
+    tokenSecret: env.ID_TOKEN_SECRET || env.GOOGLE_REFRESH_TOKEN,
     rootId: root,
     title: (env.SITE_TITLE || "").trim() || "XArchive",
   };
@@ -202,7 +221,7 @@ async function fileMeta(cfg, id) {
   const hit = metaCache.get(id);
   if (hit && Date.now() < hit.expiresAt) return hit.meta;
   const fields =
-    "id,name,mimeType,size,modifiedTime,parents,trashed,driveId,md5Checksum," +
+    "id,name,mimeType,size,modifiedTime,parents,trashed,driveId,md5Checksum,thumbnailLink," +
     "capabilities(canDownload),contentRestrictions(readOnly,reason,type),shortcutDetails(targetId,targetMimeType)";
   const res = await driveFetch(
     cfg,
@@ -519,7 +538,7 @@ const CODE_RE = /^[A-Za-z0-9_-]{10}$/;
 async function folderCode(cfg, id) {
   const digest = await crypto.subtle.digest(
     "SHA-256",
-    new TextEncoder().encode("xarchive-folder-code:" + cfg.refreshToken + ":" + id));
+    new TextEncoder().encode("xarchive-folder-code:" + cfg.tokenSecret + ":" + id));
   return b64url(new Uint8Array(digest)).slice(0, 10);
 }
 const codeKnown = new Set(); // ids whose KV mapping this isolate verified
@@ -571,6 +590,7 @@ async function normalizeItem(env, cfg, f) {
   let size = Number(f.size) || 0;
   let modified = String(f.modifiedTime ?? "");
   let md5 = f.md5Checksum ? String(f.md5Checksum) : null;
+  let hasThumb = Boolean(f.thumbnailLink);
   if (mime === SHORTCUT_MIME && f.shortcutDetails?.targetId) {
     mime = f.shortcutDetails.targetMimeType || mime;
     try {
@@ -580,6 +600,7 @@ async function normalizeItem(env, cfg, f) {
         size = Number(target.size) || 0;
         modified = String(target.modifiedTime ?? modified);
         md5 = target.md5Checksum ? String(target.md5Checksum) : null;
+        hasThumb = Boolean(target.thumbnailLink);
       }
     } catch {}
   }
@@ -597,26 +618,39 @@ async function normalizeItem(env, cfg, f) {
     size,
     modified_time: modified,
     md5,
+    has_thumb: hasThumb,
   };
 }
 
 // Global name search across the whole Drive account, then ancestry-filtered
 // so only items under the root are ever returned. Pages through candidates
-// (matches outside the root must not crowd out matches inside it) and
-// reports each result's folder path.
+// (matches outside the root must not crowd out matches inside it), reports
+// each result's folder path, supports offset pagination and an ext:<ext>
+// filter in the query (e.g. "office ext:iso").
 async function searchFiles(request, env, cfg) {
   const url = new URL(request.url);
-  const q = (url.searchParams.get("q") || "").trim().slice(0, 100);
-  if (q.length < 2) return json({ error: "query too short" }, 400);
+  let q = (url.searchParams.get("q") || "").trim().slice(0, 100);
+  const offset = Math.min(500, Math.max(0,
+    parseInt(url.searchParams.get("offset") || "0", 10) || 0));
+  let ext = "";
+  const extMatch = q.match(/(?:^|\s)ext:([a-z0-9]{1,10})(?=\s|$)/i);
+  if (extMatch) {
+    ext = extMatch[1].toLowerCase();
+    q = q.replace(extMatch[0], " ").trim();
+  }
+  if (q.length < 2 && !ext) return json({ error: "query too short" }, 400);
   const escaped = q.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+  const driveQ = (q.length >= 2 ? "name contains '" + escaped + "' and " : "") +
+    "trashed = false";
   const items = [];
+  let matched = 0;
   let pageToken = "";
   let truncated = false;
   try {
-    for (let page = 0; page < 3 && items.length < 50; page++) {
+    for (let page = 0; page < 5 && items.length < 50; page++) {
       const params = new URLSearchParams({
-        q: "name contains '" + escaped + "' and trashed = false",
-        fields: "nextPageToken,files(id,name,mimeType,size,modifiedTime,parents,trashed,driveId,md5Checksum,shortcutDetails(targetId,targetMimeType))",
+        q: driveQ,
+        fields: "nextPageToken,files(id,name,mimeType,size,modifiedTime,parents,trashed,driveId,md5Checksum,thumbnailLink,shortcutDetails(targetId,targetMimeType))",
         pageSize: "1000",
         orderBy: "folder,name",
         supportsAllDrives: "true",
@@ -626,16 +660,24 @@ async function searchFiles(request, env, cfg) {
       const res = await driveFetch(cfg, "/files?" + params, { timeoutMs: 20_000 });
       if (!res.ok) return json({ error: "drive unavailable" }, 502);
       const data = await res.json();
-      const candidates = data.files || [];
-      // Ancestry-check in parallel batches; keep Drive's ordering.
-      for (let i = 0; i < candidates.length && items.length < 50; i += 20) {
-        const batch = candidates.slice(i, i + 20);
+      let candidates = data.files || [];
+      if (ext) {
+        candidates = candidates.filter((f) =>
+          String(f.name || "").toLowerCase().endsWith("." + ext));
+      }
+      for (let i = 0; i < candidates.length && items.length < 50; i += 40) {
+        const batch = candidates.slice(i, i + 40);
         const checks = await Promise.all(batch.map(async (f) => {
           try { return await isUnderRoot(cfg, f.id, f); } catch { return false; }
         }));
-        for (let j = 0; j < batch.length && items.length < 50; j++) {
-          if (!checks[j]) continue;
-          const f = batch[j];
+        const hits = batch.filter((_, j) => checks[j]);
+        const take = [];
+        for (const f of hits) {
+          if (matched++ < offset) continue;
+          if (take.length < 50 - items.length) take.push(f);
+          else truncated = true;
+        }
+        const built = await parallelMap(take, 20, async (f) => {
           const item = await normalizeItem(env, cfg, f);
           let path = [];
           try {
@@ -647,18 +689,26 @@ async function searchFiles(request, env, cfg) {
             code: await ensureFolderCode(env, cfg, p.id),
             name: p.name,
           })));
-          items.push(item);
-        }
-        if (items.length >= 50 && i + 20 < candidates.length) truncated = true;
+          return item;
+        });
+        items.push(...built);
+        if (items.length >= 50 && i + 40 < candidates.length) truncated = true;
       }
       pageToken = data.nextPageToken || "";
       if (!pageToken) break;
-      if (items.length >= 50 || page === 2) truncated = true;
+      if (items.length >= 50 || page === 4) truncated = true;
     }
   } catch {
     return json({ error: "drive unavailable" }, 502);
   }
-  return json({ query: q, items, truncated });
+  return json({
+    query: q,
+    ext: ext || null,
+    offset,
+    next_offset: truncated ? offset + items.length : null,
+    items,
+    truncated,
+  });
 }
 
 // Simple per-IP rate limit (isolate-local; a Cloudflare rate-limit rule in
@@ -776,7 +826,7 @@ async function listFolderLive(request, env, cfg) {
     for (let page = 0; page < MAX_PAGES; page++) {
       const params = new URLSearchParams({
         q: "'" + folderId + "' in parents and trashed = false",
-        fields: "nextPageToken,files(id,name,mimeType,size,modifiedTime,md5Checksum,shortcutDetails(targetId,targetMimeType))",
+        fields: "nextPageToken,files(id,name,mimeType,size,modifiedTime,md5Checksum,thumbnailLink,shortcutDetails(targetId,targetMimeType))",
         pageSize: "1000",
         orderBy: "folder,name",
         supportsAllDrives: "true",
@@ -786,9 +836,8 @@ async function listFolderLive(request, env, cfg) {
       const res = await driveFetch(cfg, "/files?" + params, { timeoutMs: 20_000 });
       if (!res.ok) return json({ error: "drive unavailable" }, 502);
       const data = await res.json();
-      for (const f of data.files || []) {
-        items.push(await normalizeItem(env, cfg, f));
-      }
+      items.push(...await parallelMap(data.files || [], 20,
+        (f) => normalizeItem(env, cfg, f)));
       pageToken = data.nextPageToken || "";
       if (!pageToken) break;
       if (page === MAX_PAGES - 1) truncated = true;
@@ -840,6 +889,36 @@ function inlineAllowed(mime) {
     m === "application/yaml" || m === "application/x-yaml";
 }
 
+// Proxy Drive's thumbnail for image files so the listing can show a small
+// preview without downloading the full file or leaking the Google URL.
+async function thumbnailFile(env, cfg, id) {
+  if (!id || !ID_RE.test(id)) return json({ error: "invalid id" }, 400);
+  const { meta, response } = await gateFile(cfg, id);
+  if (response) return response;
+  const link = meta.thumbnailLink || "";
+  let host = "";
+  try { host = new URL(link).hostname; } catch {}
+  if (!link || !/(^|\.)googleusercontent\.com$/.test(host)) {
+    return json({ error: "no thumbnail" }, 404);
+  }
+  let res;
+  try {
+    const token = await accessToken(cfg);
+    res = await fetch(link, {
+      headers: { authorization: "Bearer " + token },
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch {
+    return json({ error: "drive unavailable" }, 502);
+  }
+  if (!res.ok) return json({ error: "no thumbnail" }, 404);
+  const out = new Headers(SECURITY_HEADERS);
+  out.set("cache-control", "private, max-age=3600");
+  out.set("content-security-policy", "default-src 'none'; sandbox");
+  out.set("content-type", res.headers.get("content-type") || "image/jpeg");
+  return new Response(res.body, { status: 200, headers: out });
+}
+
 async function downloadFile(request, env, cfg, id, inline = false) {
   if (!id) return json({ error: "missing id" }, 400);
   if (!ID_RE.test(id)) return json({ error: "invalid id" }, 400);
@@ -884,7 +963,9 @@ async function downloadFile(request, env, cfg, id, inline = false) {
   if (request.method === "HEAD") {
     const out = new Headers(SECURITY_HEADERS);
     out.set("cache-control", "private, no-store");
-    out.set("content-security-policy", "default-src 'none'; sandbox");
+    out.set("content-security-policy", serveInline && servedMime === "application/pdf"
+      ? "default-src 'none'"
+      : "default-src 'none'; sandbox");
     out.set("content-disposition",
       contentDisposition(downloadName, serveInline ? "inline" : "attachment"));
     if (!exportFmt && meta.size) out.set("content-length", String(meta.size));
@@ -948,7 +1029,11 @@ async function downloadFile(request, env, cfg, id, inline = false) {
   const out = new Headers(SECURITY_HEADERS);
   out.set("cache-control", "private, no-store");
   // Served files must never execute script on this origin, inline or not.
-  out.set("content-security-policy", "default-src 'none'; sandbox");
+  // (Inline PDF omits sandbox: it breaks some built-in PDF viewers, and
+  // the viewer itself runs isolated from this origin.)
+  out.set("content-security-policy", serveInline && servedMime === "application/pdf"
+    ? "default-src 'none'"
+    : "default-src 'none'; sandbox");
   out.set("content-disposition",
     contentDisposition(downloadName, serveInline ? "inline" : "attachment"));
   for (const h of ["content-length", "content-range", "accept-ranges", "etag", "last-modified"]) {
@@ -1030,7 +1115,9 @@ export default {
     const safeId = (raw) => {
       try { return decodeURIComponent(raw); } catch { return ""; }
     };
-    let m = path.match(/^\/api\/files\/([^/]+)\/status$/);
+    let m = path.match(/^\/api\/thumb\/([^/]+)$/);
+    if (m) return thumbnailFile(env, cfg, await resolveIdParam(env, cfg, safeId(m[1])));
+    m = path.match(/^\/api\/files\/([^/]+)\/status$/);
     if (m) return fileStatus(env, cfg, await detokenizeId(cfg, safeId(m[1])));
 
     // /api/download/:id primary; /api/download?id= alias. ?inline=1 serves
