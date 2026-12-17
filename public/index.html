@@ -23,19 +23,47 @@
   .crumbs button{background:none;border:0;color:var(--accent);cursor:pointer;font:inherit;padding:0}
   .crumbs span{color:var(--muted);margin:0 6px}
   #q{background:var(--card);border:1px solid var(--line);color:var(--ink);border-radius:999px;padding:8px 16px;font:14px ui-monospace,Menlo,monospace;min-width:200px}
-  table{width:100%;border-collapse:collapse;margin-top:8px}
+  table{width:100%;border-collapse:collapse;margin-top:8px;table-layout:fixed}
+  col.c-type{width:54px}col.c-mod{width:112px}col.c-size{width:76px}col.c-act{width:108px}
   th{font:11px ui-monospace,Menlo,monospace;letter-spacing:.2em;text-transform:uppercase;color:var(--muted);text-align:left;padding:14px 8px 8px}
-  td{padding:11px 8px;border-top:1px solid var(--line);vertical-align:top}
+  td{padding:11px 8px;border-top:1px solid var(--line);vertical-align:top;min-width:0}
   .name{font-family:'Ubuntu',system-ui,sans-serif}
-  .name button{background:none;border:0;color:var(--ink);cursor:pointer;font:inherit;font-weight:500;text-align:left;padding:0}
+  /* Long names truncate with … to fit the screen; tap a file name (or
+     hover on desktop) to see it in full. */
+  .nm{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+  .nm.full{white-space:normal;word-break:break-word}
+  .name .nm{cursor:pointer}
+  .name button{background:none;border:0;color:var(--ink);cursor:pointer;font:inherit;font-weight:500;text-align:left;padding:0;width:100%}
   .name button:hover{color:var(--accent);text-decoration:underline}
   .meta{font:13px ui-monospace,Menlo,monospace;color:var(--muted);white-space:nowrap}
   .dl{font:12px ui-monospace,Menlo,monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:5px 12px;white-space:nowrap}
   .dl:hover{border-color:var(--accent)}
-  .badge{display:inline-block;font:11px ui-monospace,Menlo,monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--warn);background:var(--warnbg);border:1px solid var(--warn);border-radius:999px;padding:2px 9px;margin-left:10px;vertical-align:middle;white-space:nowrap}
+  .badge{display:inline-block;font:11px ui-monospace,Menlo,monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--warn);background:var(--warnbg);border:1px solid var(--warn);border-radius:999px;padding:2px 9px;margin-top:5px;white-space:nowrap}
   .state{padding:40px 8px;color:var(--muted);font-style:italic}
   .foot{margin-top:44px;font:12px ui-monospace,Menlo,monospace;letter-spacing:.25em;color:var(--muted);text-transform:uppercase}
-  @media (max-width:640px){h1{font-size:32px}.hideS{display:none}}
+  @media (max-width:640px){
+    body{font-size:15px}
+    .wrap{padding:30px 14px 56px}
+    h1{font-size:30px}
+    .lede{margin-bottom:24px;font-size:15px}
+    .hideS{display:none}
+    col.c-type{width:44px}col.c-size{width:62px}col.c-act{width:92px}
+    th{padding:12px 5px 7px}
+    td{padding:10px 5px}
+    .name{font-size:14.5px}
+    .meta{font-size:12px}
+    .dl{font-size:11px;padding:5px 9px}
+    .badge{font-size:10px;padding:2px 7px}
+    .bar{gap:8px}
+    .crumbs{font-size:12.5px}
+    #q{flex:1;min-width:0;font-size:13px;padding:7px 13px}
+  }
+  @media (max-width:400px){
+    h1{font-size:27px}
+    col.c-act{width:44px}
+    .dl{font-size:0;padding:6px 0;text-align:center;display:block}
+    .dl::after{content:'↓';font-size:15px;letter-spacing:0}
+  }
 </style>
 </head>
 <body>
@@ -48,6 +76,7 @@
     <input id="q" type="search" placeholder="Filter this folder…" aria-label="Filter this folder">
   </div>
   <table>
+    <colgroup><col class="c-type"><col><col class="c-mod hideS"><col class="c-size"><col class="c-act"></colgroup>
     <thead><tr><th>Type</th><th>Name</th><th class="hideS">Last modified</th><th>Size</th><th></th></tr></thead>
     <tbody id="rows"></tbody>
   </table>
@@ -142,10 +171,14 @@
       var t=document.createElement('td');t.className='meta';
       t.textContent=typeLabel(it);
       var n=document.createElement('td');n.className='name';
-      if(it.is_folder){var b=document.createElement('button');b.textContent=it.name+'/';
+      if(it.is_folder){var b=document.createElement('button');b.className='nm';
+        b.textContent=it.name+'/';b.title=it.name;
         b.onclick=function(){stack.push({id:it.id,name:it.name});q.value='';load();};
         n.appendChild(b);}
-      else n.textContent=it.name;
+      else{var sp=document.createElement('span');sp.className='nm';
+        sp.textContent=it.name;sp.title=it.name;
+        sp.onclick=function(){sp.classList.toggle('full');};
+        n.appendChild(sp);}
       var m=document.createElement('td');m.className='meta hideS';m.textContent=fmtDate(it.modified_time);
       var s=document.createElement('td');s.className='meta';s.textContent=it.is_folder?'—':fmtSize(it.size);
       var a=document.createElement('td'), link=null;
