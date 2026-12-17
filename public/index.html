@@ -8,7 +8,8 @@
 <meta property="og:type" content="website">
 <meta property="og:title" content="Xinu Archive">
 <meta property="og:description" content="Browse folders and download files from the archive.">
-<meta name="twitter:card" content="summary">
+<meta property="og:image" content="/og.png">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f1ea">
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#16140f">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -45,7 +46,7 @@
   .crumbs span{color:var(--muted);margin:0 6px}
   #q{background:var(--card);border:1px solid var(--line);color:var(--ink);border-radius:999px;padding:8px 16px;font:14px ui-monospace,Menlo,monospace;min-width:200px}
   table{width:100%;border-collapse:collapse;margin-top:8px;table-layout:fixed}
-  col.c-type{width:40px}col.c-mod{width:112px}col.c-size{width:76px}col.c-act{width:108px}
+  col.c-type{width:40px}col.c-mod{width:112px}col.c-size{width:76px}col.c-act{width:176px}
   th{font:11px ui-monospace,Menlo,monospace;letter-spacing:.14em;white-space:nowrap;text-transform:uppercase;color:var(--muted);text-align:left;padding:14px 8px 8px}
   td{padding:11px 8px;border-top:1px solid var(--line);vertical-align:top;min-width:0}
   .name{font-family:'Ubuntu',system-ui,sans-serif}
@@ -63,6 +64,22 @@
   .dl:hover{border-color:var(--accent)}
   .badge{display:inline-block;font:11px ui-monospace,Menlo,monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--warn);background:var(--warnbg);border:1px solid var(--warn);border-radius:999px;padding:2px 9px;margin-top:5px;white-space:nowrap}
   .badge-side{margin-top:0;font-size:10px;padding:3px 8px}
+  th.sortable{cursor:pointer;user-select:none}
+  th.sortable:hover{color:var(--accent)}
+  .act{display:flex;gap:6px;justify-content:flex-end;align-items:center}
+  .icon-btn{background:none;border:1px solid var(--line);border-radius:999px;color:var(--accent);cursor:pointer;width:30px;height:30px;display:inline-flex;align-items:center;justify-content:center;padding:0;flex:none}
+  .icon-btn:hover{border-color:var(--accent)}
+  .icon-btn svg{width:15px;height:15px}
+  .crumbs{display:flex;align-items:center;min-width:0;overflow:hidden}
+  .crumbs button{max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .preview{position:fixed;inset:0;background:rgba(10,9,6,.82);display:none;align-items:center;justify-content:center;z-index:50;padding:20px}
+  .preview.open{display:flex}
+  .preview .box{max-width:min(920px,100%);max-height:100%;display:flex;flex-direction:column;gap:10px}
+  .preview .bar2{display:flex;justify-content:space-between;align-items:center;gap:12px;color:#ece5d3;font-family:'Ubuntu',system-ui,sans-serif}
+  .preview .bar2 .nm{color:#ece5d3}
+  .preview img,.preview video{max-width:100%;max-height:78vh;border-radius:10px;background:#000}
+  .preview audio{width:min(560px,90vw)}
+  .preview .close{background:none;border:1px solid #555;border-radius:999px;color:#ece5d3;width:34px;height:34px;cursor:pointer;font-size:16px;flex:none}
   .state{padding:40px 8px;color:var(--muted);font-style:italic}
   .summary{padding:14px 8px 0;font:12.5px ui-monospace,Menlo,monospace;letter-spacing:.08em;color:var(--muted)}
   .foot{position:fixed;right:14px;bottom:12px;font:11px ui-monospace,Menlo,monospace;letter-spacing:.22em;text-transform:uppercase;color:var(--muted);background:var(--card);border:1px solid var(--line);border-radius:999px;padding:5px 12px;opacity:.85}
@@ -82,7 +99,7 @@
     h1{font-size:30px}
     .lede{margin-bottom:24px;font-size:15px}
     .hideS{display:none}
-    col.c-type{width:34px}col.c-size{width:62px}col.c-act{width:92px}
+    col.c-type{width:34px}col.c-size{width:62px}col.c-act{width:150px}
     th{padding:12px 5px 7px}
     td{padding:10px 5px}
     .name{font-size:14.5px}
@@ -127,28 +144,62 @@
   </div>
   <table>
     <colgroup><col class="c-type"><col><col class="c-mod hideS"><col class="c-size"><col class="c-act"></colgroup>
-    <thead><tr><th>Type</th><th>Name</th><th class="hideS">Last modified</th><th>Size</th><th></th></tr></thead>
+    <thead><tr><th>Type</th><th class="sortable" data-sort="name">Name</th><th class="hideS sortable" data-sort="modified_time">Last modified</th><th class="sortable" data-sort="size">Size</th><th></th></tr></thead>
     <tbody id="rows"></tbody>
   </table>
-  <div class="summary" id="summary"></div>
-  <div class="state" id="state">Reading archive index…</div>
+  <div class="summary" id="summary" aria-live="polite"></div>
+  <div class="state" id="state" aria-live="polite">Reading archive index…</div>
   <div class="foot" id="footTitle">Xinu Archive</div>
+<div class="preview" id="preview" role="dialog" aria-modal="true" aria-label="File preview">
+  <div class="box">
+    <div class="bar2"><span class="nm" id="previewName"></span>
+      <button class="close" id="previewClose" aria-label="Close preview">✕</button></div>
+    <div id="previewBody"></div>
+  </div>
+</div>
 </div>
 <script>
 (function(){
-  var stack=[{id:'',name:'Root'}], items=[], renderSeq=0;
+  var stack=[{id:'',name:'Root'}], items=[], renderSeq=0, truncated=false;
+  var sortKey=null, sortDir=1;
+  // Deep-link: folder stack lives in the URL hash so refresh/share/back work.
+  function stackToHash(){
+    return '#'+stack.slice(1).map(function(c){
+      return encodeURIComponent(c.id)+'~'+encodeURIComponent(c.name);
+    }).join('/');
+  }
+  function stackFromHash(){
+    var h=location.hash.replace(/^#/,'');
+    var out=[{id:'',name:'Root'}];
+    if(h)h.split('/').forEach(function(part){
+      var i=part.indexOf('~');
+      if(i>0)out.push({id:decodeURIComponent(part.slice(0,i)),
+                       name:decodeURIComponent(part.slice(i+1))});
+    });
+    return out;
+  }
+  function navigate(){
+    var h=stackToHash();
+    if(location.hash!==h)history.pushState(null,'',h||location.pathname);
+    load();
+  }
+  window.addEventListener('popstate',function(){
+    stack=stackFromHash();q.value='';load();
+  });
   var rows=document.getElementById('rows'), state=document.getElementById('state'),
       crumbs=document.getElementById('crumbs'), q=document.getElementById('q');
-  function fmtSize(n){ if(!n) return '—'; var u=['B','KB','MB','GB','TB'],i=0;
+  function fmtSize(n){ if(n==null) return '—'; if(!n) return '0 B'; var u=['B','KB','MB','GB','TB'],i=0;
     while(n>=1024&&i<u.length-1){n/=1024;i++;} return n.toFixed(i?n<10?1:0:0)+' '+u[i]; }
   function fmtDate(s){ if(!s) return '—'; var d=new Date(s);
-    return isNaN(d)?'—':d.toISOString().slice(0,10); }
+    if(isNaN(d))return '—';
+    var p=function(x){return (x<10?'0':'')+x;};
+    return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate()); }
   function renderCrumbs(){
     crumbs.textContent='';
     stack.forEach(function(c,i){
       if(i){var sep=document.createElement('span');sep.textContent='/';crumbs.appendChild(sep);}
       var b=document.createElement('button');b.textContent=c.name;
-      b.onclick=function(){stack=stack.slice(0,i+1);load();};
+      b.onclick=function(){stack=stack.slice(0,i+1);navigate();};
       crumbs.appendChild(b);
     });
   }
@@ -253,6 +304,19 @@
     var needle=q.value.trim().toLowerCase();
     rows.textContent='';
     var shown=items.filter(function(it){return !needle||it.name.toLowerCase().indexOf(needle)>=0;});
+    if(sortKey){
+      shown=shown.slice().sort(function(a,b){
+        if(a.is_folder!==b.is_folder)return a.is_folder?-1:1;
+        var x=a[sortKey],y=b[sortKey];
+        if(sortKey==='name')return sortDir*String(x).localeCompare(String(y));
+        return sortDir*((Number(x)||0)-(Number(y)||0) ||
+          String(x).localeCompare(String(y)));
+      });
+    }
+    document.querySelectorAll('th.sortable').forEach(function(th){
+      var base=th.dataset.sort==='name'?'Name':th.dataset.sort==='size'?'Size':'Last modified';
+      th.textContent=base+(sortKey===th.dataset.sort?(sortDir>0?' ↑':' ↓'):'');
+    });
     var jobs=[];
     shown.forEach(function(it){
       var tr=document.createElement('tr');
@@ -261,7 +325,7 @@
       var n=document.createElement('td');n.className='name';
       if(it.is_folder){var b=document.createElement('button');b.className='nm';
         b.textContent=it.name+'/';b.title=it.name;
-        b.onclick=function(){stack.push({id:it.id,name:it.name});q.value='';load();};
+        b.onclick=function(){stack.push({id:it.id,name:it.name});q.value='';navigate();};
         n.appendChild(b);}
       else{var sp=document.createElement('span');sp.className='nm';
         sp.textContent=it.name;sp.title=it.name;
@@ -270,11 +334,35 @@
       var m=document.createElement('td');m.className='meta hideS';m.textContent=fmtDate(it.modified_time);
       var s=document.createElement('td');s.className='meta';s.textContent=it.is_folder?'—':fmtSize(it.size);
       var a=document.createElement('td'), link=null;
-      if(!it.is_folder){link=document.createElement('a');link.className='dl';
+      if(!it.is_folder){
+        var act=document.createElement('div');act.className='act';
+        var mime=(it.mime_type||'').toLowerCase();
+        var previewable=/^(image|video|audio)\//.test(mime);
+        if(previewable){
+          var pv=document.createElement('button');pv.className='icon-btn';
+          pv.title='Preview';pv.setAttribute('aria-label','Preview '+it.name);
+          pv.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="3"/></svg>';
+          pv.onclick=function(){openPreview(it);};
+          act.appendChild(pv);
+        }
+        var cp=document.createElement('button');cp.className='icon-btn';
+        cp.title='Copy download link';cp.setAttribute('aria-label','Copy download link for '+it.name);
+        cp.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5"/><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7L12.5 18.5"/></svg>';
+        cp.onclick=function(){
+          var url=location.origin+'/api/download/'+encodeURIComponent(it.id);
+          var done=function(){cp.title='Copied';setTimeout(function(){cp.title='Copy download link';},1500);};
+          if(navigator.clipboard&&navigator.clipboard.writeText)
+            navigator.clipboard.writeText(url).then(done).catch(function(){});
+        };
+        act.appendChild(cp);
+        link=document.createElement('a');link.className='dl';
         link.textContent='Download';
+        link.setAttribute('aria-label','Download '+it.name);
         link.href='/api/download/'+encodeURIComponent(it.id);
-        a.appendChild(link);
-        jobs.push({id:it.id,nameCell:n,actCell:a,link:link});}
+        act.appendChild(link);
+        a.appendChild(act);
+        jobs.push({id:it.id,nameCell:n,actCell:a,link:act});
+      }
       tr.append(t,n,m,s,a);rows.appendChild(tr);
     });
     state.textContent=shown.length?'':(items.length?'Nothing matches the filter.':'This folder is empty.');
@@ -288,7 +376,7 @@
     if(files)parts.push(files+(files===1?' file':' files'));
     if(total)parts.push(fmtSize(total)+' total');
     document.getElementById('summary').textContent=
-      parts.length?parts.join(' · ')+(needle?' (filtered)':''):'';
+      parts.length?parts.join(' · ')+(needle?' (filtered)':'')+(truncated?' (partial listing)':''):'';
     checkStatuses(jobs,seq);
   }
   function load(){
@@ -296,12 +384,42 @@
     var cur=stack[stack.length-1];
     fetch('/api/files'+(cur.id?'?folder_id='+encodeURIComponent(cur.id):''))
       .then(function(r){if(!r.ok)throw new Error(r.status);return r.json();})
-      .then(function(d){items=d.items||[];render();
+      .then(function(d){items=d.items||[];truncated=!!d.truncated;render();
         if(d.truncated)state.textContent='Listing truncated — showing the first '+items.length+' items.';})
       .catch(function(){items=[];rows.textContent='';
         state.textContent='The archive could not be read right now. Please try again later.';});
   }
   q.addEventListener('input',render);
+  document.querySelectorAll('th.sortable').forEach(function(th){
+    th.onclick=function(){
+      if(sortKey===th.dataset.sort)sortDir=-sortDir;
+      else{sortKey=th.dataset.sort;sortDir=1;}
+      render();
+    };
+  });
+  // In-page preview for image/video/audio via inline download.
+  var preview=document.getElementById('preview'),
+      previewBody=document.getElementById('previewBody'),
+      previewName=document.getElementById('previewName');
+  function openPreview(it){
+    var mime=(it.mime_type||'').toLowerCase();
+    var src='/api/download/'+encodeURIComponent(it.id)+'?inline=1';
+    previewName.textContent=it.name;previewName.title=it.name;
+    previewBody.textContent='';
+    var el;
+    if(mime.indexOf('image/')===0){el=document.createElement('img');el.alt=it.name;}
+    else if(mime.indexOf('video/')===0){el=document.createElement('video');el.controls=true;el.autoplay=true;}
+    else{el=document.createElement('audio');el.controls=true;el.autoplay=true;}
+    el.src=src;previewBody.appendChild(el);
+    preview.classList.add('open');
+  }
+  function closePreview(){preview.classList.remove('open');previewBody.textContent='';}
+  document.getElementById('previewClose').onclick=closePreview;
+  preview.addEventListener('click',function(e){if(e.target===preview)closePreview();});
+  document.addEventListener('keydown',function(e){
+    if(e.key==='Escape')closePreview();
+    if(e.key==='/'&&document.activeElement!==q){e.preventDefault();q.focus();}
+  });
   // Theme slider: default follows the system, choice is remembered.
   var themeToggle=document.getElementById('themeToggle');
   function isDark(){
@@ -319,6 +437,7 @@
     if(d&&d.title){document.title=d.title;
       document.getElementById('footTitle').textContent=d.title;}
   }).catch(function(){});
+  stack=stackFromHash();
   load();
 })();
 </script>

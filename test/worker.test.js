@@ -333,7 +333,7 @@ test("status endpoint uses KV cache when bound, survives KV failure", async () =
     const second = await (await worker.fetch(req("/api/files/bad1/status"), kvEnv)).json();
     assert.equal(second.cached, true);
     assert.equal(second.blocked, true);
-    assert.equal(metaCalls(), before); // served from KV, no Drive call
+    assert.equal(metaCalls(), before + 1); // gate re-checks access, status from KV
 
     const health = await (await worker.fetch(req("/api/health"), kvEnv)).json();
     assert.equal(health.status_cache, true);
@@ -409,4 +409,77 @@ test("status probe catches download-time abuse block with clean metadata", async
   } finally {
     g.restore();
   }
+});
+
+test("status cache never bypasses the access gate", async () => {
+  const kv = mockKV();
+  await kv.put("status2:outside1", JSON.stringify({
+    id: "outside1", name: "secret.bin", blocked: false, reason: null,
+    can_download: true, checked_at: new Date().toISOString(),
+  }), { expirationTtl: 60 });
+  const g = mockGoogle({ files: statusFiles });
+  try {
+    const res = await worker.fetch(req("/api/files/outside1/status"), { ...env, STATUS_CACHE: kv });
+    assert.equal(res.status, 403);
+  } finally { g.restore(); }
+});
+
+test("malformed ids, HEAD download, inline preview, 416 passthrough", async () => {
+  const g = mockGoogle({
+    files: statusFiles,
+    media: { clean1: "hello" },
+  });
+  try {
+    assert.equal((await worker.fetch(req("/api/download/%zz"), env)).status, 400);
+    assert.equal((await worker.fetch(req("/api/files/%zz/status"), env)).status, 400);
+    const head = await worker.fetch(req("/api/download/clean1", { method: "HEAD" }), env);
+    assert.equal(head.status, 200);
+    assert.equal(await head.text(), "");
+    const inline = await worker.fetch(req("/api/download/clean1?inline=1"), env);
+    assert.match(inline.headers.get("content-disposition"), /^inline;/);
+  } finally { g.restore(); }
+
+  const g2 = mockGoogle({
+    files: statusFiles,
+    media: { clean1: { __status: 416, __message: "range" } },
+  });
+  try {
+    const res = await worker.fetch(
+      req("/api/download/clean1", { headers: { range: "bytes=999999-" } }), env);
+    assert.equal(res.status, 416);
+  } finally { g2.restore(); }
+});
+
+test("drive shortcuts resolve to their target", async () => {
+  const files = {
+    ...statusFiles,
+    short1: {
+      id: "short1", name: "ok-link.zip",
+      mimeType: "application/vnd.google-apps.shortcut",
+      parents: ["rootfolder"],
+      shortcutDetails: { targetId: "clean1", targetMimeType: "application/zip" },
+    },
+  };
+  const g = mockGoogle({ files, media: { clean1: "hello" } });
+  try {
+    const res = await worker.fetch(req("/api/download/short1"), env);
+    assert.equal(res.status, 200);
+    assert.equal(await res.text(), "hello");
+  } finally { g.restore(); }
+});
+
+test("html shell gets security headers and CSP", async () => {
+  const assetsEnv = {
+    ...env,
+    ASSETS: {
+      async fetch() {
+        return new Response("<html>hi</html>", {
+          headers: { "content-type": "text/html; charset=utf-8" },
+        });
+      },
+    },
+  };
+  const res = await worker.fetch(req("/"), assetsEnv);
+  assert.equal(res.headers.get("x-frame-options"), "DENY");
+  assert.match(res.headers.get("content-security-policy"), /frame-ancestors 'none'/);
 });

@@ -14,7 +14,7 @@ workers_dev = false
 directory = "./public"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
-run_worker_first = ["/api/*", "/healthz"]
+run_worker_first = true
 
 # The custom domain is already attached to this Worker in the
 # Cloudflare dashboard; no routes block is needed here.

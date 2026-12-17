@@ -122,7 +122,7 @@ async function driveFetch(cfg, path, init = {}) {
 async function fileMeta(cfg, id) {
   const fields =
     "id,name,mimeType,size,modifiedTime,parents,trashed,driveId," +
-    "capabilities(canDownload),contentRestrictions(readOnly,reason,type)";
+    "capabilities(canDownload),contentRestrictions(readOnly,reason,type),shortcutDetails(targetId,targetMimeType)";
   const res = await driveFetch(
     cfg,
     "/files/" + encodeURIComponent(id) +
@@ -187,6 +187,18 @@ async function gateFile(cfg, id, { allowFolder = false } = {}) {
     return { response: json({ error: "drive unavailable" }, 502) };
   }
   if (!meta || meta.trashed) return { response: json({ error: "not found" }, 404) };
+  // Drive shortcuts point at another file; serve the target (ancestry is
+  // checked on the target below, so a shortcut cannot escape the root).
+  if (meta.mimeType === "application/vnd.google-apps.shortcut" && meta.shortcutDetails?.targetId) {
+    try {
+      const target = await fileMeta(cfg, meta.shortcutDetails.targetId);
+      if (!target || target.trashed) return { response: json({ error: "not found" }, 404) };
+      meta = { ...target, name: meta.name || target.name };
+      id = target.id;
+    } catch {
+      return { response: json({ error: "drive unavailable" }, 502) };
+    }
+  }
   if (!allowFolder && meta.mimeType === FOLDER_MIME) {
     return { response: json({ error: "not a file" }, 400) };
   }
@@ -264,9 +276,14 @@ async function fileStatus(env, cfg, id) {
 
   // KV cache first; the binding is optional and any KV failure just
   // degrades to an uncached live check.
+  // Access gate first: a cached status must never outlive the file being
+  // moved out of the root or trashed.
+  const { meta, response } = await gateFile(cfg, id);
+  if (response) return response;
+
   const kv = env.STATUS_CACHE || null;
   // v2: earlier cache entries were metadata-only and missed real blocks.
-  const cacheKey = "status2:" + id;
+  const cacheKey = "status2:" + meta.id;
   if (kv) {
     try {
       const hit = await kv.get(cacheKey, "json");
@@ -278,16 +295,13 @@ async function fileStatus(env, cfg, id) {
     }
   }
 
-  const { meta, response } = await gateFile(cfg, id);
-  if (response) return response;
-
   let status = blockedStatus(meta);
   if (!status.blocked && !(meta.mimeType || "").startsWith("application/vnd.google-apps.")) {
-    const probe = await probeDownload(cfg, id);
+    const probe = await probeDownload(cfg, meta.id);
     if (probe) status = probe;
   }
   const result = {
-    id,
+    id: meta.id,
     name: String(meta.name ?? ""),
     ...status,
     checked_at: new Date().toISOString(),
@@ -320,6 +334,28 @@ function health(env, cfg) {
 }
 
 async function listFolder(request, cfg) {
+  // Short edge cache so repeat visits do not hit the Drive API every time.
+  const cache = typeof caches !== "undefined" ? caches.default : null;
+  const cacheKey = new Request(new URL(request.url).origin + "/__list/" +
+    encodeURIComponent(new URL(request.url).searchParams.get("folder_id") || cfg.rootId));
+  if (cache) {
+    try {
+      const hit = await cache.match(cacheKey);
+      if (hit) return hit;
+    } catch {}
+  }
+  const res = await listFolderLive(request, cfg);
+  if (cache && res.ok) {
+    try {
+      const stored = new Response(res.clone().body, res);
+      stored.headers.set("cache-control", "public, max-age=60");
+      await cache.put(cacheKey, stored);
+    } catch {}
+  }
+  return res;
+}
+
+async function listFolderLive(request, cfg) {
   const url = new URL(request.url);
   const folderId = url.searchParams.get("folder_id") || cfg.rootId;
   if (!ID_RE.test(folderId)) return json({ error: "invalid folder_id" }, 400);
@@ -350,7 +386,7 @@ async function listFolder(request, cfg) {
     for (let page = 0; page < MAX_PAGES; page++) {
       const params = new URLSearchParams({
         q: "'" + folderId + "' in parents and trashed = false",
-        fields: "nextPageToken,files(id,name,mimeType,size,modifiedTime)",
+        fields: "nextPageToken,files(id,name,mimeType,size,modifiedTime,shortcutDetails(targetId,targetMimeType))",
         pageSize: "1000",
         orderBy: "folder,name",
         supportsAllDrives: "true",
@@ -361,11 +397,13 @@ async function listFolder(request, cfg) {
       if (!res.ok) return json({ error: "drive unavailable" }, 502);
       const data = await res.json();
       for (const f of data.files || []) {
+        const targetMime = f.shortcutDetails?.targetMimeType || "";
+        const mime = targetMime || String(f.mimeType ?? "");
         items.push({
           id: String(f.id ?? ""),
           name: String(f.name ?? ""),
-          mime_type: String(f.mimeType ?? ""),
-          is_folder: f.mimeType === FOLDER_MIME,
+          mime_type: mime,
+          is_folder: mime === FOLDER_MIME,
           size: Number(f.size) || 0,
           modified_time: String(f.modifiedTime ?? ""),
         });
@@ -388,7 +426,7 @@ function contentDisposition(name) {
   );
 }
 
-async function downloadFile(request, cfg, id) {
+async function downloadFile(request, cfg, id, inline = false) {
   if (!id) return json({ error: "missing id" }, 400);
   if (!ID_RE.test(id)) return json({ error: "invalid id" }, 400);
 
@@ -414,6 +452,18 @@ async function downloadFile(request, cfg, id) {
     );
   }
 
+  if (request.method === "HEAD") {
+    const out = new Headers(SECURITY_HEADERS);
+    out.set("cache-control", "private, no-store");
+    out.set("content-disposition",
+      (inline ? "inline" : "attachment") + '; filename="' +
+      (meta.name || "download").replace(/["\\]/g, "_") + '"');
+    if (meta.size) out.set("content-length", String(meta.size));
+    out.set("accept-ranges", "bytes");
+    out.set("content-type", meta.mimeType || "application/octet-stream");
+    return new Response(null, { status: 200, headers: out });
+  }
+
   const headers = {};
   const range = request.headers.get("range");
   if (range) headers.range = range;
@@ -424,13 +474,19 @@ async function downloadFile(request, cfg, id) {
   try {
     res = await driveFetch(
       cfg,
-      "/files/" + encodeURIComponent(id) + "?alt=media&supportsAllDrives=true",
+      "/files/" + encodeURIComponent(meta.id) + "?alt=media&supportsAllDrives=true",
       { headers },
     );
   } catch {
     return json({ error: "drive unavailable" }, 502);
   }
   if (!res.ok && res.status !== 206) {
+    if (res.status === 416) {
+      const out = new Headers(SECURITY_HEADERS);
+      const cr = res.headers.get("content-range");
+      if (cr) out.set("content-range", cr);
+      return new Response(null, { status: 416, headers: out });
+    }
     if (res.status === 403) {
       // Google refuses abusive files at download time even when metadata
       // looks clean; surface that as blocked instead of a generic 502.
@@ -450,7 +506,9 @@ async function downloadFile(request, cfg, id) {
   }
   const out = new Headers(SECURITY_HEADERS);
   out.set("cache-control", "private, no-store");
-  out.set("content-disposition", contentDisposition(meta.name || "download"));
+  out.set("content-disposition", inline
+    ? "inline; filename=\"" + (meta.name || "download").replace(/["\\]/g, "_") + "\""
+    : contentDisposition(meta.name || "download"));
   for (const h of ["content-length", "content-range", "accept-ranges", "etag", "last-modified"]) {
     const v = res.headers.get(h);
     if (v) out.set(h, v);
@@ -478,12 +536,24 @@ export default {
     // those paths normally never reach this code; delegating here keeps
     // local dev and tests working the same way.
     if (!path.startsWith("/api/") && path !== "/healthz") {
-      if (env.ASSETS) return env.ASSETS.fetch(request);
-      return json({ error: "frontend assets are not configured" }, 503);
+      if (!env.ASSETS) return json({ error: "frontend assets are not configured" }, 503);
+      const assetRes = await env.ASSETS.fetch(request);
+      const type = assetRes.headers.get("content-type") || "";
+      if (!type.includes("text/html")) return assetRes;
+      // The HTML shell gets the same security headers as the API, plus a
+      // CSP that only allows this origin (inline script/style included).
+      const headers = new Headers(assetRes.headers);
+      for (const [k, v] of Object.entries(SECURITY_HEADERS)) headers.set(k, v);
+      headers.set("content-security-policy",
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; " +
+        "style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
+        "media-src 'self'; font-src 'self'; connect-src 'self'; " +
+        "frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+      return new Response(assetRes.body, { status: assetRes.status, headers });
     }
 
-    if (request.method !== "GET") {
-      return json({ error: "method not allowed" }, 405, { allow: "GET" });
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      return json({ error: "method not allowed" }, 405, { allow: "GET, HEAD" });
     }
     const cfg = config(env);
 
@@ -494,14 +564,19 @@ export default {
     // /api/list stays as a compatibility alias.
     if (path === "/api/files" || path === "/api/list") return listFolder(request, cfg);
 
+    const safeId = (raw) => {
+      try { return decodeURIComponent(raw); } catch { return ""; }
+    };
     let m = path.match(/^\/api\/files\/([^/]+)\/status$/);
-    if (m) return fileStatus(env, cfg, decodeURIComponent(m[1]));
+    if (m) return fileStatus(env, cfg, safeId(m[1]));
 
-    // /api/download/:id primary; /api/download?id= alias.
+    // /api/download/:id primary; /api/download?id= alias. ?inline=1 serves
+    // the file inline for in-page preview instead of as an attachment.
+    const inline = url.searchParams.get("inline") === "1";
     m = path.match(/^\/api\/download\/([^/]+)$/);
-    if (m) return downloadFile(request, cfg, decodeURIComponent(m[1]));
+    if (m) return downloadFile(request, cfg, safeId(m[1]), inline);
     if (path === "/api/download") {
-      return downloadFile(request, cfg, url.searchParams.get("id") || "");
+      return downloadFile(request, cfg, url.searchParams.get("id") || "", inline);
     }
 
     return json({ error: "not found" }, 404);
