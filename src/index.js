@@ -202,12 +202,40 @@ async function gateFile(cfg, id, { allowFolder = false } = {}) {
 
 // --- Blocked (malware/spam) status ---
 //
-// Google flags abusive files two ways that are visible through Drive API v3
-// metadata: a contentRestrictions entry (reason mentions the abuse, e.g.
-// malware/spam) and capabilities.canDownload flipping to false, which is
-// also what makes alt=media downloads fail. Either signal means visitors
-// cannot download the file, so the status endpoint reports it as blocked
-// with the restriction reason when Google provides one.
+// Metadata signals alone are NOT reliable: for files Google blocks as
+// malware/spam, contentRestrictions may be empty and capabilities.
+// canDownload may stay true for the owner, yet alt=media downloads are
+// refused with 403. So the status check combines metadata signals with a
+// 1-byte download probe (acknowledgeAbuse=false): a 403 from Google means
+// visitors cannot download the file. Results are KV-cached for 6 hours.
+
+async function probeDownload(cfg, id) {
+  let res;
+  try {
+    res = await driveFetch(
+      cfg,
+      "/files/" + encodeURIComponent(id) +
+        "?alt=media&supportsAllDrives=true&acknowledgeAbuse=false",
+      { headers: { range: "bytes=0-0" } },
+    );
+  } catch {
+    return null; // unknown; do not mark blocked on network errors
+  }
+  if (res.ok || res.status === 206) {
+    try { await res.body?.cancel(); } catch {}
+    return { blocked: false, reason: null, can_download: true };
+  }
+  if (res.status === 403) {
+    let reason = "blocked by Google";
+    try {
+      const data = await res.json();
+      const msg = data?.error?.message || data?.error?.errors?.[0]?.reason || "";
+      if (msg) reason = String(msg).slice(0, 200);
+    } catch {}
+    return { blocked: true, reason, can_download: false };
+  }
+  return null;
+}
 
 function blockedStatus(meta) {
   const restrictions = Array.isArray(meta.contentRestrictions)
@@ -237,7 +265,8 @@ async function fileStatus(env, cfg, id) {
   // KV cache first; the binding is optional and any KV failure just
   // degrades to an uncached live check.
   const kv = env.STATUS_CACHE || null;
-  const cacheKey = "status:" + id;
+  // v2: earlier cache entries were metadata-only and missed real blocks.
+  const cacheKey = "status2:" + id;
   if (kv) {
     try {
       const hit = await kv.get(cacheKey, "json");
@@ -252,10 +281,15 @@ async function fileStatus(env, cfg, id) {
   const { meta, response } = await gateFile(cfg, id);
   if (response) return response;
 
+  let status = blockedStatus(meta);
+  if (!status.blocked && !(meta.mimeType || "").startsWith("application/vnd.google-apps.")) {
+    const probe = await probeDownload(cfg, id);
+    if (probe) status = probe;
+  }
   const result = {
     id,
     name: String(meta.name ?? ""),
-    ...blockedStatus(meta),
+    ...status,
     checked_at: new Date().toISOString(),
   };
   if (kv) {
@@ -397,7 +431,21 @@ async function downloadFile(request, cfg, id) {
     return json({ error: "drive unavailable" }, 502);
   }
   if (!res.ok && res.status !== 206) {
-    // Never relay Google error bodies; they may carry internals.
+    if (res.status === 403) {
+      // Google refuses abusive files at download time even when metadata
+      // looks clean; surface that as blocked instead of a generic 502.
+      let reason = "blocked by Google";
+      try {
+        const data = await res.json();
+        const msg = data?.error?.message || data?.error?.errors?.[0]?.reason || "";
+        if (msg) reason = String(msg).slice(0, 200);
+      } catch {}
+      return json(
+        { error: "file is blocked by Google and cannot be downloaded", blocked: true, reason },
+        403,
+      );
+    }
+    // Never relay other Google error bodies; they may carry internals.
     return json({ error: "drive unavailable" }, 502);
   }
   const out = new Headers(SECURITY_HEADERS);

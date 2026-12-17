@@ -39,6 +39,12 @@ function mockGoogle({ files = {}, children = {}, media = {}, failToken = false }
     if (u.searchParams.get("alt") === "media") {
       const body = media[id];
       if (body === undefined) return new Response("no media", { status: 404 });
+      if (body && typeof body === "object" && body.__status) {
+        return Response.json(
+          { error: { message: body.__message || "abuse", errors: [{ reason: "abuse" }] } },
+          { status: body.__status },
+        );
+      }
       const range = init.headers.range;
       return new Response(body, {
         status: range ? 206 : 200,
@@ -319,7 +325,7 @@ test("status endpoint uses KV cache when bound, survives KV failure", async () =
     const first = await (await worker.fetch(req("/api/files/bad1/status"), kvEnv)).json();
     assert.equal(first.cached, false);
     assert.equal(kv.puts.length, 1);
-    assert.equal(kv.puts[0].key, "status:bad1");
+    assert.equal(kv.puts[0].key, "status2:bad1");
     assert.ok(kv.puts[0].opts.expirationTtl > 0);
     const metaCalls = () =>
       g.calls.filter((c) => c.url.pathname === "/drive/v3/files/bad1").length;
@@ -376,6 +382,30 @@ test("/api/files is the listing route; /api/download/:id streams; blocked downlo
     assert.ok(!g.calls.some(
       (c) => c.url.pathname === "/drive/v3/files/bad1" && c.url.searchParams.get("alt") === "media",
     ));
+  } finally {
+    g.restore();
+  }
+});
+
+test("status probe catches download-time abuse block with clean metadata", async () => {
+  const files = {
+    sneaky1: {
+      id: "sneaky1", name: "kms.7z", mimeType: "application/x-compressed",
+      parents: ["rootfolder"], capabilities: { canDownload: true },
+    },
+  };
+  const g = mockGoogle({
+    files,
+    media: { sneaky1: { __status: 403, __message: "This file has been identified as malware" } },
+  });
+  try {
+    const st = await (await worker.fetch(req("/api/files/sneaky1/status"), env)).json();
+    assert.equal(st.blocked, true);
+    assert.equal(st.can_download, false);
+    assert.match(st.reason, /malware/);
+    const dl = await worker.fetch(req("/api/download/sneaky1"), env);
+    assert.equal(dl.status, 403);
+    assert.equal((await dl.json()).blocked, true);
   } finally {
     g.restore();
   }
