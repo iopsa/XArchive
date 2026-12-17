@@ -33,7 +33,7 @@ Visitors browse folders and download files without login. No upload, no delete, 
 | `GOOGLE_CLIENT_ID` | secret | OAuth client id |
 | `GOOGLE_CLIENT_SECRET` | secret | OAuth client secret |
 | `GOOGLE_REFRESH_TOKEN` | secret | Refresh token, `drive.readonly` scope |
-| `ROOT_FOLDER_ID` | secret | Drive folder published as root |
+| `ROOT_FOLDER_ID` | var (`wrangler.toml`) | Drive folder published as root |
 | `SITE_TITLE` | var, optional | Page title (default `XArchive`) |
 | `STATUS_CACHE` | KV binding | Blocked-file status cache |
 | `ASSETS` | Assets binding | Static frontend in `public/` |
@@ -70,8 +70,9 @@ its Google secrets and custom domain.
 4. In [OAuth Playground](https://developers.google.com/oauthplayground),
    use your own credentials, authorize
    `https://www.googleapis.com/auth/drive.readonly`, copy the refresh token.
-5. Set the secrets on the Worker (`npx wrangler secret put GOOGLE_CLIENT_ID`,
-   etc., plus `ROOT_FOLDER_ID` with the archive folder's id).
+5. Set the three secrets on the Worker
+   (`npx wrangler secret put GOOGLE_CLIENT_ID`, etc.) and put the archive
+   folder's id in `ROOT_FOLDER_ID`.
 
 ## Develop
 
