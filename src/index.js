@@ -13,7 +13,7 @@
 //   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN
 // Vars (wrangler.toml):
 //   ROOT_FOLDER_ID  Drive folder id that is the public archive root
-//   SITE_TITLE      optional, defaults to "Xinu Archive"
+//   SITE_TITLE      optional, defaults to "XArchive"
 // Optional binding:
 //   STATUS_CACHE    KV namespace caching per-file blocked-status results.
 //                   The Worker runs fine without it (no cache).
@@ -66,7 +66,7 @@ function config(env) {
     clientSecret: env.GOOGLE_CLIENT_SECRET,
     refreshToken: env.GOOGLE_REFRESH_TOKEN,
     rootId: root,
-    title: (env.SITE_TITLE || "").trim() || "Xinu Archive",
+    title: (env.SITE_TITLE || "").trim() || "XArchive",
   };
 }
 
@@ -390,7 +390,7 @@ function health(env, cfg) {
   return json({
     status: "ok",
     configured: Boolean(cfg),
-    title: cfg ? cfg.title : (env.SITE_TITLE || "").trim() || "Xinu Archive",
+    title: cfg ? cfg.title : (env.SITE_TITLE || "").trim() || "XArchive",
     root_configured: Boolean(
       (env.ROOT_FOLDER_ID || "").trim() &&
         env.ROOT_FOLDER_ID.trim() !== "REPLACE_WITH_ROOT_FOLDER_ID",

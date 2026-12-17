@@ -34,7 +34,7 @@ Visitors browse folders and download files without login. No upload, no delete, 
 | `GOOGLE_CLIENT_SECRET` | secret | OAuth client secret |
 | `GOOGLE_REFRESH_TOKEN` | secret | Refresh token, `drive.readonly` scope |
 | `ROOT_FOLDER_ID` | var (`wrangler.toml`) | Drive folder published as root |
-| `SITE_TITLE` | var, optional | Page title (default `Xinu Archive`) |
+| `SITE_TITLE` | var, optional | Page title (default `XArchive`) |
 | `STATUS_CACHE` | KV binding | Blocked-file status cache |
 | `ASSETS` | Assets binding | Static frontend in `public/` |
 

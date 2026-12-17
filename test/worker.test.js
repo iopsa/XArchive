@@ -8,7 +8,7 @@ const env = {
   GOOGLE_CLIENT_SECRET: "csecret",
   GOOGLE_REFRESH_TOKEN: "rtoken",
   ROOT_FOLDER_ID: "rootfolder",
-  SITE_TITLE: "Xinu Archive",
+  SITE_TITLE: "XArchive",
 };
 const req = (path, init) => new Request("https://viewer.example.com" + path, init);
 const FOLDER = "application/vnd.google-apps.folder";
@@ -113,7 +113,7 @@ test("health reports configuration without leaking secrets", async () => {
   assert.deepEqual(data, {
     status: "ok",
     configured: true,
-    title: "Xinu Archive",
+    title: "XArchive",
     root_configured: true,
     status_cache: false,
   });

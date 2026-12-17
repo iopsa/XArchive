@@ -2,4 +2,4 @@ GOOGLE_CLIENT_ID=<your-oauth-client-id>
 GOOGLE_CLIENT_SECRET=<your-oauth-client-secret>
 GOOGLE_REFRESH_TOKEN=<your-refresh-token>
 ROOT_FOLDER_ID=<drive-folder-id>
-SITE_TITLE=Xinu Archive
+SITE_TITLE=XArchive

@@ -31,7 +31,7 @@ id = "0ef22f3e426a4f74b4b0345bd5fc9ec4"
 ROOT_FOLDER_ID = "REPLACE_WITH_ROOT_FOLDER_ID"
 
 # Optional page title.
-SITE_TITLE = "Xinu Archive"
+SITE_TITLE = "XArchive"
 
 # Google OAuth credentials are secrets already stored on the Worker, never
 # vars and never committed:
