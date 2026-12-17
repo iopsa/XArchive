@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Xinu Archive</title>
 <style>
+  /* Ubuntu (bundled, UFL-licensed) — used only for file/folder names.
+     Headline and body keep the serif. */
+  @font-face{font-family:'Ubuntu';src:url('/fonts/ubuntu-400.woff2') format('woff2');font-weight:400;font-style:normal;font-display:swap}
+  @font-face{font-family:'Ubuntu';src:url('/fonts/ubuntu-500.woff2') format('woff2');font-weight:500;font-style:normal;font-display:swap}
   :root{--bg:#f4f1ea;--ink:#1d1a15;--muted:#7a7263;--line:#d8d0bf;--accent:#8a5a2b;--card:#fbf9f4;--warn:#a33b2e;--warnbg:#f7e3de}
   @media (prefers-color-scheme:dark){:root{--bg:#16140f;--ink:#ece5d3;--muted:#9a917c;--line:#37321f;--accent:#d29a55;--card:#1e1b14;--warn:#e08a7a;--warnbg:#3a201b}}
   *{box-sizing:border-box}
@@ -22,7 +26,8 @@
   table{width:100%;border-collapse:collapse;margin-top:8px}
   th{font:11px ui-monospace,Menlo,monospace;letter-spacing:.2em;text-transform:uppercase;color:var(--muted);text-align:left;padding:14px 8px 8px}
   td{padding:11px 8px;border-top:1px solid var(--line);vertical-align:top}
-  .name button{background:none;border:0;color:var(--ink);cursor:pointer;font:inherit;text-align:left;padding:0}
+  .name{font-family:'Ubuntu',system-ui,sans-serif}
+  .name button{background:none;border:0;color:var(--ink);cursor:pointer;font:inherit;font-weight:500;text-align:left;padding:0}
   .name button:hover{color:var(--accent);text-decoration:underline}
   .meta{font:13px ui-monospace,Menlo,monospace;color:var(--muted);white-space:nowrap}
   .dl{font:12px ui-monospace,Menlo,monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:5px 12px;white-space:nowrap}
