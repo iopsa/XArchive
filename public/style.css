@@ -176,3 +176,7 @@ col.c-act{width:172px}
    dead gutter on phones in fixed table layout). */
 th.c-type{width:40px}th.c-mod{width:112px}th.c-size{width:76px}th.c-act{width:172px}
 @media (max-width:640px){th.c-type{width:30px}th.c-size{width:52px}th.c-act{width:84px}}
+/* Headline block identical to XArcVault: line-height, mobile sizes. */
+body{-webkit-font-smoothing:antialiased}
+h1{line-height:1.12}
+@media (max-width:640px){.kicker{font-size:10px;letter-spacing:.18em;white-space:nowrap}h1{font-size:30px}}
