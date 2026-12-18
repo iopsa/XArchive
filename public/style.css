@@ -164,3 +164,10 @@ col.c-act{width:172px}
 .folder-row .name button{max-width:100%}
 @media (max-width:640px){col.c-act{width:132px}col.c-size{width:56px}}
 @media (max-width:400px){col.c-act{width:84px}col.c-size{width:52px}.act{gap:6px}}
+/* Phones: icon-only download up to 640px so names keep the width. */
+@media (max-width:640px){
+  col.c-act{width:84px}col.c-size{width:52px}col.c-mod{width:0}
+  .icon-btn{width:24px;height:24px}
+  .dl{display:inline-flex;width:36px;height:24px;padding:0;text-indent:0;font-size:0}
+  .dl::after{content:'↓';font-size:15px;line-height:1;letter-spacing:0;display:block;transform:translateY(-1px)}
+}
