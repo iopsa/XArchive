@@ -638,6 +638,7 @@
     return window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches;
   }
   themeToggle.checked=isDark();
+  requestAnimationFrame(function(){document.documentElement.classList.add('theme-ready');});
   if(window.matchMedia){
     var mq=window.matchMedia('(prefers-color-scheme: dark)');
     var onScheme=function(){

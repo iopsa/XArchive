@@ -180,3 +180,7 @@ th.c-type{width:40px}th.c-mod{width:112px}th.c-size{width:76px}th.c-act{width:17
 body{-webkit-font-smoothing:antialiased}
 h1{line-height:1.12}
 @media (max-width:640px){.kicker{font-size:10px;letter-spacing:.18em;white-space:nowrap}h1{font-size:30px}}
+html.boot-dark .theme-switch .thumb{left:28px}
+html.boot-dark .theme-switch .ico-sun{color:var(--muted)}
+html.boot-dark .theme-switch .ico-moon{color:#fff}
+html:not(.theme-ready) .theme-switch .track,html:not(.theme-ready) .theme-switch .track svg,html:not(.theme-ready) .theme-switch .thumb{transition:none}
