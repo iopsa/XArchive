@@ -172,3 +172,7 @@ col.c-act{width:172px}
   .dl::after{content:'↓';font-size:15px;line-height:1;letter-spacing:0;display:block;transform:translateY(-1px)}
 }
 @media (max-width:640px){col.c-mod{visibility:collapse;width:0}}
+/* Column widths on header cells (colgroup + hidden column left a
+   dead gutter on phones in fixed table layout). */
+th.c-type{width:40px}th.c-mod{width:112px}th.c-size{width:76px}th.c-act{width:172px}
+@media (max-width:640px){th.c-type{width:30px}th.c-size{width:52px}th.c-act{width:84px}}
