@@ -237,13 +237,13 @@
       if(headersOk&&it.is_folder&&!seenFolder){
         seenFolder=true;
         var hr=document.createElement('tr');hr.className='sec-row';
-        var hd=document.createElement('td');hd.colSpan=5;hd.textContent='Folders';
+        var hd=document.createElement('td');hd.colSpan=window.innerWidth<=640?4:5;hd.textContent='Folders';
         hr.appendChild(hd);rows.appendChild(hr);
       }
       if(headersOk&&!it.is_folder&&!seenFile){
         seenFile=true;
         var hr2=document.createElement('tr');hr2.className='sec-row';
-        var hd2=document.createElement('td');hd2.colSpan=5;hd2.textContent='Files';
+        var hd2=document.createElement('td');hd2.colSpan=window.innerWidth<=640?4:5;hd2.textContent='Files';
         hr2.appendChild(hd2);rows.appendChild(hr2);
       }
       var tr=document.createElement('tr');
@@ -321,7 +321,8 @@
         a.appendChild(act);
         jobs.push({id:it.id,nameCell:n,actCell:a,link:act});
       }
-      tr.append(t,n,m,s,a);rows.appendChild(tr);
+      if(window.innerWidth<=640)tr.append(t,n,s,a);else tr.append(t,n,m,s,a);
+      rows.appendChild(tr);
     });
     state.textContent=shown.length?'':(items.length?'Nothing matches the filter.':'This folder is empty.');
     // Folder summary: counts + total size of what is shown.
