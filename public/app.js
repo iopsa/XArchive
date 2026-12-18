@@ -649,6 +649,7 @@
   themeToggle.addEventListener('change',function(){
     var mode=themeToggle.checked?'dark':'light';
     document.documentElement.dataset.theme=mode;
+    document.documentElement.classList.remove('boot-dark');
     try{localStorage.setItem('xarchive-theme',mode);}catch(e){}
   });
   if(window.matchMedia&&window.matchMedia('(max-width:640px)').matches)

@@ -184,3 +184,7 @@ html.boot-dark .theme-switch .thumb{left:28px}
 html.boot-dark .theme-switch .ico-sun{color:var(--muted)}
 html.boot-dark .theme-switch .ico-moon{color:#fff}
 html:not(.theme-ready) .theme-switch .track,html:not(.theme-ready) .theme-switch .track svg,html:not(.theme-ready) .theme-switch .thumb{transition:none}
+/* Once ready, checkbox state alone drives the thumb/icons. */
+html.theme-ready .theme-switch input:not(:checked) + .track .thumb{left:2px}
+html.theme-ready .theme-switch input:not(:checked) + .track .ico-sun{color:#fff}
+html.theme-ready .theme-switch input:not(:checked) + .track .ico-moon{color:var(--muted)}
