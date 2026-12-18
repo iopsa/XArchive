@@ -57,44 +57,110 @@ Visitors browse folders and download files without login. No upload, no delete, 
 | `GOOGLE_CLIENT_SECRET` | secret | OAuth client secret |
 | `GOOGLE_REFRESH_TOKEN` | secret | Refresh token, `drive.readonly` scope |
 | `ROOT_FOLDER_ID` | secret | Drive folder published as root |
+| `ID_TOKEN_SECRET` | secret, optional | Your own random string; keeps short-link codes stable if the Google refresh token is ever replaced (set once, never change it) |
 | `SITE_TITLE` | var, optional | Page title (default `XArchive`) |
 | `STATUS_CACHE` | KV binding | Blocked-file status cache |
 | `ASSETS` | Assets binding | Static frontend in `public/` |
 
 Secrets live only on the Worker, never in this repo.
 
-## Deploy
+## Self-host your own
 
-Every push to `main` deploys automatically via **Workers Builds**
-(connected to GitHub `iopsa/XArchive`):
+You need: a Google account with the Drive folder you want to publish, a
+free Cloudflare account, and Node.js 18+ locally. About 15 minutes.
 
-- Build command: `npm install`
-- Deploy command: `npx wrangler deploy`
-- Root directory: `/`
+### 1. Google credentials (one time)
 
-Manual deploy works too:
+1. [Google Cloud Console](https://console.cloud.google.com): create a
+   project, then enable the **Google Drive API**
+   (APIs & Services → Library → Google Drive API → Enable).
+2. APIs & Services → OAuth consent screen: choose **External**, fill in
+   an app name and your email, then set publishing status to
+   **In production**. This matters: in Testing mode the refresh token
+   dies after 7 days.
+3. APIs & Services → Credentials → Create credentials → OAuth client ID
+   → **Web application**. Add this authorized redirect URI:
+   `https://developers.google.com/oauthplayground`
+   Note the client id and client secret.
+4. Open the [OAuth Playground](https://developers.google.com/oauthplayground),
+   click the gear icon, tick **Use your own OAuth credentials** and paste
+   your client id/secret. In Step 1 authorize this scope:
+   `https://www.googleapis.com/auth/drive.readonly`
+   Sign in with the Google account that owns the folder, then in Step 2
+   click **Exchange authorization code for tokens** and copy the
+   **refresh token**.
+5. Get your root folder id: open the folder in Google Drive, the id is
+   the last part of the URL (`drive.google.com/drive/folders/<ID>`).
+
+### 2. Cloudflare Worker
 
 ```bash
+git clone https://github.com/iopsa/XArchive.git
+cd XArchive
 npm install
 npx wrangler login
+npx wrangler kv namespace create STATUS_CACHE
+```
+
+The last command prints a namespace `id`. Edit `wrangler.toml`:
+
+- `name` — your Worker name (any name you like)
+- the `STATUS_CACHE` binding `id` — replace it with the id just printed
+  (the committed id belongs to the author's account and will not work
+  for you)
+- `workers_dev = true` if you want a free `*.workers.dev` address, or
+  keep `false` and attach your own domain later in the dashboard
+  (Worker → Settings → Domains & Routes)
+- `SITE_TITLE` — your site's title
+
+### 3. Secrets and deploy
+
+```bash
+npx wrangler secret put GOOGLE_CLIENT_ID
+npx wrangler secret put GOOGLE_CLIENT_SECRET
+npx wrangler secret put GOOGLE_REFRESH_TOKEN
+npx wrangler secret put ROOT_FOLDER_ID
+npx wrangler secret put ID_TOKEN_SECRET   # optional but recommended
 npx wrangler deploy
 ```
 
-`wrangler.toml` targets the existing `xarchive` Worker, so deploys keep
-its Google secrets and custom domain.
+`ID_TOKEN_SECRET` is not from Google: invent any long random string
+(e.g. `openssl rand -hex 32`), set it once and never change it. It keeps
+the short folder/download codes stable even if you later replace the
+Google refresh token. Without it the codes derive from the refresh
+token instead.
 
-### First-time Google setup
+Always add these as **Secrets**, never as plain Variables — deploys
+overwrite plain Variables, which silently breaks the site.
 
-1. Google Cloud Console: create a project, enable **Google Drive API**.
-2. OAuth consent screen: set to **In production** (Testing-mode refresh
-   tokens expire after 7 days).
-3. Create a **Web application** OAuth client; add
-   `https://developers.google.com/oauthplayground` as redirect URI.
-4. In [OAuth Playground](https://developers.google.com/oauthplayground),
-   use your own credentials, authorize
-   `https://www.googleapis.com/auth/drive.readonly`, copy the refresh token.
-5. Set the secrets on the Worker (`npx wrangler secret put GOOGLE_CLIENT_ID`,
-   etc., plus `ROOT_FOLDER_ID` with the archive folder's id).
+### 4. Check it works
+
+Open your Worker URL. You should see your root folder's contents.
+`GET /api/health` should answer
+`{"status":"ok","configured":true,...}` — if `configured` is `false`,
+a secret is missing or was added as a Variable instead of a Secret.
+
+### Updating
+
+```bash
+git pull
+npx wrangler deploy
+```
+
+Or connect the repo to **Workers Builds** (Worker → Settings → Builds)
+with build command `npm install` and deploy command
+`npx wrangler deploy`, and every push to `main` deploys itself.
+
+### Troubleshooting
+
+- **Site loads but the list is empty / health says not configured** —
+  a secret is missing, or was saved as a Variable. Re-add as Secret.
+- **Worked for a week, then stopped** — the OAuth consent screen is
+  still in Testing mode; set it to In production and redo step 1.4.
+- **Deploy fails about the KV namespace** — the `STATUS_CACHE` id in
+  `wrangler.toml` is still the author's; create your own (step 2).
+- **No URL after deploy** — `workers_dev = false` and no custom domain
+  attached yet; set one of them (step 2).
 
 ## Develop
 
