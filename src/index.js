@@ -585,6 +585,40 @@ async function resolveIdParam(env, cfg, raw) {
 
 // Normalize one Drive entry for listing/search responses. Shortcuts report
 // their target's type/size (fetched only when a shortcut is present).
+// Child count for folder badges, KV-cached 5 minutes per folder.
+async function childCount(env, cfg, folderId) {
+  const kv = env.STATUS_CACHE;
+  const key = "count:" + folderId;
+  if (kv) {
+    try {
+      const hit = await kv.get(key);
+      if (hit !== null && hit !== undefined) return Number(hit);
+    } catch {}
+  }
+  let count = 0;
+  let pageToken = "";
+  for (let page = 0; page < 5; page++) {
+    const params = new URLSearchParams({
+      q: "'" + folderId + "' in parents and trashed = false",
+      fields: "nextPageToken,files(id)",
+      pageSize: "1000",
+      supportsAllDrives: "true",
+      includeItemsFromAllDrives: "true",
+    });
+    if (pageToken) params.set("pageToken", pageToken);
+    const res = await driveFetch(cfg, "/files?" + params, { timeoutMs: 15_000 });
+    if (!res.ok) return null;
+    const data = await res.json();
+    count += (data.files || []).length;
+    pageToken = data.nextPageToken || "";
+    if (!pageToken) break;
+  }
+  if (kv) {
+    try { await kv.put(key, String(count), { expirationTtl: 300 }); } catch {}
+  }
+  return count;
+}
+
 async function normalizeItem(env, cfg, f) {
   let mime = String(f.mimeType ?? "");
   let size = Number(f.size) || 0;
@@ -605,6 +639,12 @@ async function normalizeItem(env, cfg, f) {
     } catch {}
   }
   const isFolder = mime === FOLDER_MIME;
+  let child_count = null;
+  if (isFolder) {
+    const targetId = (String(f.mimeType ?? "") === SHORTCUT_MIME &&
+      f.shortcutDetails?.targetId) ? f.shortcutDetails.targetId : String(f.id ?? "");
+    try { child_count = await childCount(env, cfg, targetId); } catch {}
+  }
   return {
     id: await tokenizeId(cfg, String(f.id ?? "")),
     // Fixed-length stable code: folder deep-links and /d/<code> downloads
@@ -619,6 +659,7 @@ async function normalizeItem(env, cfg, f) {
     modified_time: modified,
     md5,
     has_thumb: hasThumb,
+    child_count,
   };
 }
 

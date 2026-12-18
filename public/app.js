@@ -230,8 +230,25 @@
     copyFolderBtn.style.display=searchMode?'none':'';
     var visible=shown.slice(0,renderLimit);
     var jobs=[];
+    var mixed=shown.some(function(it){return it.is_folder;})&&
+      shown.some(function(it){return !it.is_folder;});
+    var headersOk=mixed&&(!sortKey||sortKey==='name');
+    var seenFolder=false,seenFile=false;
     visible.forEach(function(it){
+      if(headersOk&&it.is_folder&&!seenFolder){
+        seenFolder=true;
+        var hr=document.createElement('tr');hr.className='sec-row';
+        var hd=document.createElement('td');hd.colSpan=5;hd.textContent='Folders';
+        hr.appendChild(hd);rows.appendChild(hr);
+      }
+      if(headersOk&&!it.is_folder&&!seenFile){
+        seenFile=true;
+        var hr2=document.createElement('tr');hr2.className='sec-row';
+        var hd2=document.createElement('td');hd2.colSpan=5;hd2.textContent='Files';
+        hr2.appendChild(hd2);rows.appendChild(hr2);
+      }
       var tr=document.createElement('tr');
+      if(it.is_folder)tr.className='folder-row';
       var t=document.createElement('td');
       if(!it.is_folder&&it.has_thumb&&it.code&&String(it.mime_type||'').indexOf('image/')===0){
         var th=document.createElement('img');th.className='thumb';th.loading='lazy';th.alt='';
@@ -241,7 +258,7 @@
       }else t.innerHTML=typeIcon(typeLabel(it));
       var n=document.createElement('td');n.className='name';
       if(it.is_folder){var b=document.createElement('button');b.className='nm';
-        b.textContent=it.name+'/';b.title=it.name;
+        b.textContent=it.name;b.title=it.name;
         b.onclick=function(){
           if(searchMode&&it.path_stack&&it.path_stack.length){
             // Rebuild the real breadcrumb from the search result path.
@@ -254,7 +271,12 @@
           else stack.push({id:it.id,name:it.name,code:it.code});
           q.value='';navigate();
         };
-        n.appendChild(b);}
+        n.appendChild(b);
+        if(it.child_count!==null&&it.child_count!==undefined){
+          var badge=document.createElement('span');badge.className='count-badge';
+          badge.textContent=it.child_count+(it.child_count===1?' item':' items');
+          n.appendChild(badge);
+        }}
       else{var sp=document.createElement('span');sp.className='nm';
         sp.textContent=it.name;sp.title=it.name;
         sp.onclick=function(){sp.classList.toggle('full');};
@@ -272,27 +294,6 @@
       var s=document.createElement('td');s.className='meta';
       s.textContent=(it.is_folder||it.is_native)?'—':fmtSize(it.size);
       var a=document.createElement('td'), link=null;
-      if(it.is_folder){
-        var fact=document.createElement('div');fact.className='act';
-        var fcp=document.createElement('button');fcp.className='icon-btn';
-        fcp.title='Copy folder link';fcp.setAttribute('aria-label','Copy link to folder '+it.name);
-        fcp.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5"/><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7L12.5 18.5"/></svg>';
-        fcp.onclick=function(){
-          var st;
-          if(searchMode&&it.path_stack&&it.path_stack.length){
-            st=[{id:'',name:'Root'}].concat(it.path_stack);
-            if(st[st.length-1].name!==it.name)st.push({id:it.id,name:it.name,code:it.code});
-            else if(it.code)st[st.length-1].code=it.code;
-          }else if(searchMode){
-            st=[{id:'',name:'Root'},{id:it.id,name:it.name,code:it.code}];
-          }else{
-            st=stack.concat([{id:it.id,name:it.name,code:it.code}]);
-          }
-          copyText(location.origin+location.pathname+hashFor(st),'Folder link copied');
-        };
-        fact.appendChild(fcp);
-        a.appendChild(fact);
-      }
       if(!it.is_folder){
         var act=document.createElement('div');act.className='act';
         var mime=(it.mime_type||'').toLowerCase();
@@ -307,15 +308,6 @@
           pv.onclick=function(){openPreview(it);};
           act.appendChild(pv);
         }
-        var cp=document.createElement('button');cp.className='icon-btn';
-        cp.title='Copy download link';cp.setAttribute('aria-label','Copy download link for '+it.name);
-        cp.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5"/><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7L12.5 18.5"/></svg>';
-        cp.onclick=function(){
-          copyText(it.code
-            ? location.origin+'/d/'+it.code
-            : location.origin+'/api/download/'+encodeURIComponent(it.id));
-        };
-        act.appendChild(cp);
         var info=document.createElement('button');info.className='icon-btn';
         info.title='File details';info.setAttribute('aria-label','Details for '+it.name);
         info.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>';

@@ -167,7 +167,7 @@ test("list root: token exchange + Drive query, items normalized, token cached", 
     assert.match(data.items[0].id, /^t\.[A-Za-z0-9_-]+$/); // opaque token
     assert.deepEqual({ ...data.items[0], id: "sub1" }, {
       id: "sub1", name: "Docs", mime_type: FOLDER, is_folder: true,
-      is_native: false, size: 0, modified_time: "2026-01-01T00:00:00Z", md5: null, has_thumb: false, code: null,
+      is_native: false, size: 0, modified_time: "2026-01-01T00:00:00Z", md5: null, has_thumb: false, child_count: 0, code: null,
     });
     // Tokens are deterministic: same folder, same token every listing.
     const again = await (await worker.fetch(req("/api/list"), env)).json();
@@ -910,4 +910,12 @@ test('frontend: download button centering rules present', async () => {
   const css = await readFile(new URL('../public/style.css', import.meta.url), 'utf8');
   assert.match(css, /\.dl\{justify-content:center;line-height:1/);
   assert.match(css, /@media \(max-width:400px\)\{\s*\.dl\{display:inline-flex;width:36px;height:24px;padding:0/);
+});
+
+test('frontend: M+S folder style, no per-row copy buttons', async () => {
+  const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
+  assert.match(app, /sec-row/);
+  assert.match(app, /count-badge/);
+  assert.doesNotMatch(app, /Copy folder link'/);
+  assert.doesNotMatch(app, /it\.name\+'\/'/);
 });
