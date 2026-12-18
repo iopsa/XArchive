@@ -919,3 +919,8 @@ test('frontend: M+S folder style, no per-row copy buttons', async () => {
   assert.doesNotMatch(app, /Copy folder link'/);
   assert.doesNotMatch(app, /it\.name\+'\/'/);
 });
+
+test('frontend: hash never falls back to long form', async () => {
+  const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(app, /btoa\(unescape/);
+});

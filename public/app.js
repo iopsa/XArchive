@@ -10,10 +10,9 @@
     // Fixed-length 10-char folder code, same size at any depth.
     var last=st[st.length-1];
     if(last.code)return '#'+last.code;
-    var raw=JSON.stringify(st.slice(1));
-    var b64=btoa(unescape(encodeURIComponent(raw)))
-      .replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
-    return '#'+b64;
+    // No code yet (stale listing): never show a long hash. The short
+    // code is filled in by replaceState once the listing loads.
+    return '';
   }
   function stackToHash(){return hashFor(stack);}
   function copyText(text,okMsg){

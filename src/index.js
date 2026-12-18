@@ -801,7 +801,7 @@ async function listFolder(request, env, cfg) {
   const cache = typeof caches !== "undefined" ? caches.default : null;
   let cacheKey = null;
   if (cache && folderId && ID_RE.test(folderId)) {
-    cacheKey = new Request(url.origin + "/__list/" +
+    cacheKey = new Request(url.origin + "/__list/v3/" +
       encodeURIComponent(await tokenizeId(cfg, folderId)));
     try {
       const hit = await cache.match(cacheKey);
