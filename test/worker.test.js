@@ -167,7 +167,7 @@ test("list root: token exchange + Drive query, items normalized, token cached", 
     assert.match(data.items[0].id, /^t\.[A-Za-z0-9_-]+$/); // opaque token
     assert.deepEqual({ ...data.items[0], id: "sub1" }, {
       id: "sub1", name: "Docs", mime_type: FOLDER, is_folder: true,
-      is_native: false, size: 0, modified_time: "2026-01-01T00:00:00Z", md5: null, has_thumb: false, child_count: 0, code: null,
+      is_native: false, size: 0, modified_time: "2026-01-01T00:00:00Z", md5: null, has_thumb: false, child_count: 0, code: null, blocked: false, blocked_reason: null,
     });
     // Tokens are deterministic: same folder, same token every listing.
     const again = await (await worker.fetch(req("/api/list"), env)).json();

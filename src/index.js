@@ -639,6 +639,18 @@ async function normalizeItem(env, cfg, f) {
     } catch {}
   }
   const isFolder = mime === FOLDER_MIME;
+  // Known blocked verdict from KV, so the badge renders with the
+  // listing instead of popping in after the status batch returns.
+  let blocked = false, blocked_reason = null;
+  if (!isFolder && env.STATUS_CACHE) {
+    try {
+      const hit = await env.STATUS_CACHE.get("status2:" + String(f.id ?? ""), "json");
+      if (hit && hit.blocked === true) {
+        blocked = true;
+        blocked_reason = hit.reason ? String(hit.reason) : "blocked";
+      }
+    } catch {}
+  }
   let child_count = null;
   if (isFolder) {
     const targetId = (String(f.mimeType ?? "") === SHORTCUT_MIME &&
@@ -660,6 +672,8 @@ async function normalizeItem(env, cfg, f) {
     md5,
     has_thumb: hasThumb,
     child_count,
+    blocked,
+    blocked_reason,
   };
 }
 
@@ -801,7 +815,7 @@ async function listFolder(request, env, cfg) {
   const cache = typeof caches !== "undefined" ? caches.default : null;
   let cacheKey = null;
   if (cache && folderId && ID_RE.test(folderId)) {
-    cacheKey = new Request(url.origin + "/__list/v3/" +
+    cacheKey = new Request(url.origin + "/__list/v4/" +
       encodeURIComponent(await tokenizeId(cfg, folderId)));
     try {
       const hit = await cache.match(cacheKey);

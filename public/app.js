@@ -119,7 +119,10 @@
     // Batch endpoint: 50 files per request instead of one request per file.
     var pending=[];
     jobs.forEach(function(job){
-      if(statusCache[job.id]!==undefined){
+      if(job.blockedReason){
+        statusCache[job.id]=job.blockedReason;
+        markBlocked(job,job.blockedReason);
+      }else if(statusCache[job.id]!==undefined){
         if(statusCache[job.id])markBlocked(job,statusCache[job.id]);
       }else pending.push(job);
     });
@@ -319,7 +322,7 @@
         link.href=it.code?'/d/'+encodeURIComponent(it.code):'/api/download/'+encodeURIComponent(it.id);
         act.appendChild(link);
         a.appendChild(act);
-        jobs.push({id:it.id,nameCell:n,actCell:a,link:act});
+        jobs.push({id:it.id,nameCell:n,actCell:a,link:act,blockedReason:it.blocked?(it.blocked_reason||'blocked'):null});
       }
       if(window.innerWidth<=640)tr.append(t,n,s,a);else tr.append(t,n,m,s,a);
       rows.appendChild(tr);
