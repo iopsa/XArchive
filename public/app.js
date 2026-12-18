@@ -80,10 +80,10 @@
   }
   function fmtSize(n){ if(n==null) return '—'; if(!n) return '0 B'; var u=['B','KB','MB','GB','TB'],i=0;
     while(n>=1024&&i<u.length-1){n/=1024;i++;} return n.toFixed(i?n<10?1:0:0)+' '+u[i]; }
+  var MONTHS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   function fmtDate(s){ if(!s) return '—'; var d=new Date(s);
     if(isNaN(d))return '—';
-    var p=function(x){return (x<10?'0':'')+x;};
-    return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate()); }
+    return MONTHS[d.getMonth()]+' '+d.getDate()+', '+d.getFullYear(); }
   function renderCrumbs(){
     crumbs.textContent='';
     stack.forEach(function(c,i){
