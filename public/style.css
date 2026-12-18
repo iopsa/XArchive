@@ -171,3 +171,4 @@ col.c-act{width:172px}
   .dl{display:inline-flex;width:36px;height:24px;padding:0;text-indent:0;font-size:0}
   .dl::after{content:'↓';font-size:15px;line-height:1;letter-spacing:0;display:block;transform:translateY(-1px)}
 }
+@media (max-width:640px){col.c-mod{visibility:collapse;width:0}}
