@@ -21,9 +21,11 @@ Visitors browse folders and download files without login. No upload, no delete, 
 - Global search across all folders (Enter in the filter box), with each
   result's folder path and a working breadcrumb
 - Preview images, video, audio, PDF, and plain text (512 KiB cap) in an
-  overlay; copy-link button per file and per folder
+  overlay with prev/next navigation; FOLDERS/FILES sections with an
+  item-count badge on each folder row
 - Stable short download links (`/d/<10-char code>`, same code every visit,
-  safe to bookmark/save) via the copy-link button
+  safe to bookmark/save) via the copy button in the file details dialog;
+  the toolbar button copies the current folder's link
 - File details dialog (info button): type, exact size, modified time,
   folder path, and MD5 checksum with copy button for verifying downloads
 - Blocked-file check: files Google flags as malware/spam get a
@@ -37,12 +39,15 @@ Visitors browse folders and download files without login. No upload, no delete, 
   AES-GCM tokens (legacy raw-id links still work, ancestry-checked)
 - Frontend in `public/` via Workers Assets, light/dark theme toggle
   (remembered), favicon + Open Graph tags, `noindex` + `robots.txt`
-- Folder listings cached 30 s at the Cloudflare edge
-- API: `GET /api/health`, `GET /api/files?folder_id=`, `GET /api/search?q=`,
+- Versioned app assets and no-store listing fetches, so UI updates and
+  folder badges appear on first load — no manual refresh needed
+- API: `GET /api/health`, `GET /api/files?folder_id=`,
+  `GET /api/search?q=` (`ext:<ext>` filter, `offset` pagination),
   `GET /api/files/:id/status`, `GET /api/status?ids=`,
   `GET /api/download/:id` (Range/resume, HEAD; `?inline=1` previews
   image/video/audio/PDF/plain-text only, everything else downloads as
-  attachment)
+  attachment), `GET /d/<code>` (stable short download link),
+  `GET /api/thumb/:id` (image thumbnail proxy)
 
 ## Configuration
 
