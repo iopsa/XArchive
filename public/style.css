@@ -148,3 +148,9 @@
 .sec-row td{font:10.5px ui-monospace,Menlo,monospace;letter-spacing:.18em;text-transform:uppercase;color:var(--muted);padding:16px 8px 2px;border-top:0}
 .folder-row .name button{font-weight:700}
 .name .count-badge{display:inline-block;margin-top:3px;font:10px ui-monospace,Menlo,monospace;color:var(--accent);border:1px solid var(--accent);border-radius:999px;padding:2px 8px;white-space:nowrap}
+.folder-row .name{display:flex;align-items:center;gap:9px}
+.folder-row .name button{width:auto;flex:none;max-width:calc(100% - 86px)}
+.name .count-badge{margin-top:0;flex:none}
+col.c-act{width:172px}
+@media (max-width:640px){col.c-act{width:138px}}
+@media (max-width:400px){col.c-act{width:118px}}
