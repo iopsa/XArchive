@@ -639,6 +639,7 @@
   }
   themeToggle.checked=isDark();
   requestAnimationFrame(function(){document.documentElement.classList.add('theme-ready');});
+  setTimeout(function(){document.documentElement.classList.add('theme-ready');},300);
   if(window.matchMedia){
     var mq=window.matchMedia('(prefers-color-scheme: dark)');
     var onScheme=function(){
