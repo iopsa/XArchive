@@ -189,3 +189,4 @@ html.theme-ready .theme-switch input:not(:checked) + .track .thumb{left:2px}
 html.theme-ready .theme-switch input:not(:checked) + .track .ico-sun{color:#fff}
 html.theme-ready .theme-switch input:not(:checked) + .track .ico-moon{color:var(--muted)}
 html.theme-ready .theme-switch .thumb{transition:left .25s ease}
+td.meta,th.c-mod,th.c-size{text-align:center}
