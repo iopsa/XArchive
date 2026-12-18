@@ -350,7 +350,7 @@
     renderLimit=500;searchNextOffset=null;
     renderCrumbs();state.textContent='Reading archive index…';rows.textContent='';document.getElementById('summary').textContent='';
     var cur=stack[stack.length-1];
-    fetch('/api/files'+(cur.id?'?folder_id='+encodeURIComponent(cur.id):''))
+    fetch('/api/files?'+(cur.id?'folder_id='+encodeURIComponent(cur.id)+'&':'')+'_='+Date.now(),{cache:'no-store'})
       .then(function(r){if(!r.ok)throw new Error(r.status);return r.json();})
       .then(function(d){
         if(seq!==loadSeq)return; // a newer navigation superseded this one
@@ -409,7 +409,7 @@
     searchQuery=needle;
     if(!offset){renderLimit=500;searchNextOffset=null;}
     state.textContent='Searching all folders…';
-    fetch('/api/search?q='+encodeURIComponent(needle)+(offset?'&offset='+offset:''))
+    fetch('/api/search?q='+encodeURIComponent(needle)+(offset?'&offset='+offset:'')+'&_='+Date.now(),{cache:'no-store'})
       .then(function(r){if(!r.ok)throw new Error(r.status);return r.json();})
       .then(function(d){
         if(seq!==loadSeq)return;
