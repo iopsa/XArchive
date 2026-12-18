@@ -158,3 +158,4 @@ col.c-act{width:172px}
 .folder-row .name{display:block}
 .name .count-badge{margin-top:0}
 .act .count-badge{display:inline-block;font:10px ui-monospace,Menlo,monospace;color:var(--accent);border:1px solid var(--accent);border-radius:999px;padding:3px 9px;white-space:nowrap}
+.folder-row .name button{font-weight:400}
